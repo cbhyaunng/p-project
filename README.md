@@ -1,4 +1,4 @@
-# Folio Lab v2.1 · GPT-5.4 투자전략 연구실
+# p-project · Folio Lab v2.1 · GPT-5.4 투자전략 연구실
 
 선택형 설문을 바탕으로 **분산 중심·매수매도 시점·밴드 리밸런싱** 전략을 고르고, 별도 과거 평가 구간에서 성과를 검증하는 로컬 웹 앱입니다. 외부 배포와 실제 주문은 하지 않습니다. 백테스트와 저장은 로컬에서 처리하며, AI 추천은 OpenAI API를 사용합니다.
 
@@ -6,17 +6,20 @@
 
 Python 3.11 이상이 필요합니다. 실제 가격 조회에는 아래 패키지 설치가 필요합니다. 실제 가격 CSV만 사용하는 계산에는 추가 패키지가 필요하지 않습니다.
 
-1. GitHub 저장소를 클론하거나 소스 ZIP의 압축을 풉니다.
-2. `folio-lab` 폴더의 **start.command**를 실행합니다. 또는 터미널에서 아래 명령을 실행합니다.
-3. 브라우저에서 **http://127.0.0.1:8765**를 엽니다.
+1. 아래 명령으로 저장소를 클론하고 패키지를 설치한 뒤 서버를 실행합니다.
+2. 브라우저에서 **http://127.0.0.1:8765**를 엽니다.
+3. 이후에는 프로젝트 폴더의 **start.command**로 서버를 시작할 수 있습니다.
 
 ```bash
-cd folio-lab
+git clone https://github.com/cbhyaunng/p-project.git
+cd p-project
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 python server.py --port 8765
 ```
+
+이미 기존 `folio-lab` 폴더를 사용 중이면 다시 클론할 필요 없이 그 폴더에서 실행하세요. 새로 클론했을 때의 기본 폴더 이름은 `p-project`입니다.
 
 화면의 **분석 설정 → 분석 방식 → 규칙 기반 백테스트만**을 선택하면 API 키 설정 전에도 전체 계산 흐름을 확인할 수 있습니다. 실제 데이터 분석만 지원하며, 기본 선택 자산은 삼성전자·애플·BND입니다. 과거 가격을 이용한 시뮬레이션 결과이며 실제 계좌의 투자 실적은 아닙니다.
 
@@ -25,7 +28,7 @@ python server.py --port 8765
 ## GPT-5.4 API 연결
 
 1. [OpenAI API 키 관리](https://platform.openai.com/api-keys)에서 사용 가능한 API 키를 발급합니다.
-2. `folio-lab` 폴더에서 `.env.example`을 `.env`로 복사하고 텍스트 편집기로 키를 입력합니다.
+2. 프로젝트 폴더에서 `.env.example`을 `.env`로 복사하고 텍스트 편집기로 키를 입력합니다.
 
 ```dotenv
 OPENAI_API_KEY=발급받은_API_키
@@ -194,3 +197,8 @@ python3 build_standalone.py
 프로젝트 변경마다 위 세 문서를 함께 갱신하고 버전·수정일·변경 이력을 맞춥니다. 저장소 작업 지침은 `AGENTS.md`에 기록합니다.
 
 `.gitignore`는 API 키 설정, 개인 가격·분석 데이터, 가상환경과 로그를 제외합니다. 처음 받은 사용자는 `requirements.txt`를 설치하고, AI를 사용할 경우 빈 `.env.example`을 복사해 본인의 키를 로컬에서 설정합니다. GitHub 소스 업로드만으로 웹서비스가 배포되지는 않습니다.
+
+
+## 저장소와 라이선스
+
+[cbhyaunng/p-project](https://github.com/cbhyaunng/p-project)의 기존 초기 커밋을 보존하여 프로젝트를 통합했습니다. 저장소에 있던 [MIT 라이선스](LICENSE)를 유지합니다.

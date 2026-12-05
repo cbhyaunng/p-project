@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#172827"><title>Folio Lab — 투자전략 백테스트</title>
+  <meta name="description" content="한국·미국 주식과 ETF로 나만의 포트폴리오를 구성하고 투자방식별 수익과 위험을 비교하세요.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='11' fill='%231b7c73'/%3E%3Cpath d='M11 28V12h19M11 20h14' fill='none' stroke='white' stroke-width='4'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/styles.css"><script src="/legacy.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">본문으로 이동</a>
+<header class="topbar">
+  <button class="icon-button mobile-menu" id="mobile-menu" aria-label="메뉴 열기"><span data-icon="menu"></span></button>
+  <a href="#" class="brand"><span class="brand-icon">f<span></span></span><span>FOLIO<span class="brand-accent">LAB</span></span></a>
+  <span class="top-divider"></span><span class="top-description">더 나은 투자를 위한 작은 실험실</span>
+  <div class="top-actions"><span class="local-badge">LOCAL MVP</span><button id="help-top" class="top-help"><span data-icon="book"></span><span>이용 가이드</span></button><span class="avatar">CM</span></div>
+</header>
+<aside class="sidebar" id="sidebar">
+  <div class="workspace-label">MY WORKSPACE</div>
+  <nav aria-label="주요 메뉴">
+    <a class="nav-item active" href="#main" data-nav="main"><span data-icon="activity"></span>투자전략 백테스트<span class="nav-dot"></span></a>
+    <a class="nav-item" href="#portfolio-section" data-nav="portfolio-section"><span data-icon="pie"></span>포트폴리오 구성</a>
+    <a class="nav-item" href="#results-section" data-nav="results-section"><span data-icon="compare"></span>성과 비교</a>
+    <a class="nav-item" href="#risk-section" data-nav="risk-section"><span data-icon="shield"></span>위험 분석</a>
+    <a class="nav-item" href="#transactions-section" data-nav="transactions-section"><span data-icon="list"></span>거래 내역</a>
+  </nav>
+  <div class="side-divider"></div><div class="workspace-label">RESEARCH TOOLS</div>
+  <button class="nav-item" id="saved-side"><span data-icon="folder"></span>저장한 포트폴리오</button>
+  <button class="nav-item" id="data-side"><span data-icon="database"></span>데이터 관리</button>
+  <button class="nav-item" id="guide-side"><span data-icon="book"></span>지표와 계산 가이드</button>
+  <div class="sidebar-bottom"><div class="side-note"><span data-icon="layers"></span><strong>투자에도 비교가 필요하니까.</strong><p>같은 자산을 다른 방식으로.<br>과거 데이터에서 차이를 발견하세요.</p></div><span class="side-version">Folio Lab <span>v1.0</span></span></div>
+</aside>
+<main id="main">
+  <div class="page-top"><div class="breadcrumb">분석 도구 <span>/</span> 투자전략 백테스트</div><span class="currency-pill"><span data-icon="globe"></span>KRW · 원화 기준</span></div>
+  <div class="page-title-row"><div><div class="eyebrow">PORTFOLIO BACKTEST</div><h1>같은 투자금, 다른 투자 결과.</h1><p class="lead">나만의 포트폴리오를 만들고, 투자방식에 따른 수익과 위험을 비교해 보세요.</p></div><button class="button button-white" id="save-top"><span data-icon="save"></span>구성 저장</button></div>
+  <div class="mode-bar"><div><span class="sample-tag live" id="mode-tag">실제 데이터</span><span id="mode-description">선택한 종목의 과거 가격·환율을 수집하고 검증합니다.</span></div></div>
+  <section id="portfolio-section" class="section-space">
+    <div class="section-heading"><h2><span data-icon="pie"></span>포트폴리오 구성</h2><div class="section-controls"><span>최대 5개 자산</span><label class="switch-label"><input type="checkbox" id="compare-toggle" checked><span class="switch"></span>포트폴리오 B 비교</label></div></div>
+    <div id="portfolios" class="portfolio-grid"></div>
+  </section>
+  <section class="panel conditions" aria-labelledby="conditions-title">
+    <div class="section-heading"><h2 id="conditions-title"><span data-icon="sliders"></span>투자 조건</h2><button id="advanced-toggle" class="text-button" aria-expanded="false">비용 및 계산 설정 <span data-icon="chevron"></span></button></div>
+    <div class="condition-grid">
+      <label class="field">총 투자 예산<div class="input-with-unit"><input id="capital" type="number" value="10000000" min="10000" max="1000000000000" step="10000"><span>원</span></div></label>
+      <label class="field">시작일<input id="start" type="date" value="2021-01-01"></label>
+      <label class="field">종료일<input id="end" type="date" value="2025-12-31"></label>
+      <label class="field">분할매수 횟수<select id="months"><option value="3">3개월 · 월 1회</option><option value="6">6개월 · 월 1회</option><option value="12" selected>12개월 · 월 1회</option><option value="24">24개월 · 월 1회</option><option value="36">36개월 · 월 1회</option></select></label>
+    </div>
+    <div id="advanced" class="advanced-grid" hidden>
+      <label class="field">한국 거래비용 (%)<input type="number" id="feeKR" value="0.015" min="0" max="5" step="0.005"></label>
+      <label class="field">미국 거래비용 (%)<input type="number" id="feeUS" value="0.05" min="0" max="5" step="0.01"></label>
+      <label class="field">환전비용 (%)<input type="number" id="feeFX" value="0.1" min="0" max="5" step="0.01"></label>
+      <div class="model-note"><strong>배당 재투자 · 소수단위 모형</strong><span>수정주가로 가상 단위를 계산합니다. 세금·슬리피지 제외.</span></div>
+    </div>
+    <div class="condition-bottom"><p><span data-icon="info"></span>일시금 · 분할매수 · 분기 리밸런싱을 같은 예산으로 비교합니다.</p><button class="button button-primary" id="run"><span data-icon="play"></span><span>백테스트 실행</span></button></div>
+    <div id="input-error" role="alert" class="inline-error" hidden></div>
+  </section>
+  <section id="results-section" class="section-space">
+    <div class="section-heading results-heading"><div class="heading-with-caption"><h2>백테스트 결과</h2><span id="result-period">결과를 계산하고 있습니다.</span><span id="dirty-badge" class="dirty-badge" hidden>조건 변경됨 · 다시 실행해 주세요</span></div><button class="button button-white small" id="export"><span data-icon="download"></span>결과 내보내기</button></div>
+    <div id="data-error" class="panel error-panel" role="alert" hidden></div>
+    <div id="empty-result" class="panel empty-result" hidden><div class="empty-icon" data-icon="chart"></div><h3>포트폴리오의 가능성을 확인해 보세요.</h3><p>자산과 기간을 설정한 뒤 백테스트를 실행하면 결과가 여기에 표시됩니다.</p></div>
+    <div id="results-content">
+      <div class="metrics" id="metrics"></div>
+      <div class="panel chart-panel"><div class="chart-heading"><div><h3 id="chart-title">자산 성장 추이</h3><p id="chart-subtitle">실제 가격 데이터 · 동일 예산 비교</p></div><div class="chart-controls"><div class="segmented chart-type"><button class="selected" data-chart="value">자산 가치</button><button data-chart="drawdown">낙폭</button></div><select id="chart-portfolio" aria-label="그래프 포트폴리오"><option value="0">포트폴리오 A</option><option value="1">포트폴리오 B</option><option value="all">A + B 전체</option></select></div></div><div id="legend" class="chart-legend"></div><div id="chart" class="main-chart" aria-label="전략별 자산 변화 그래프"></div><div class="chart-bottom"><span id="chart-footnote">원화 기준 · 배당 재투자 가정</span><div class="range-buttons"><button data-range="1Y">1년</button><button data-range="3Y">3년</button><button class="selected" data-range="ALL">전체</button></div></div></div>
+      <div class="panel table-panel"><div class="section-heading"><h3>전략별 성과 비교</h3><span class="muted">수익과 위험을 함께 살펴보세요</span></div><div class="table-scroll"><table id="performance-table"><thead><tr><th>포트폴리오 / 투자방식</th><th>최종 자산</th><th>수익률</th><th>연환산 변동성</th><th>최대낙폭</th><th>총비용</th></tr></thead><tbody></tbody></table></div></div>
+    </div>
+  </section>
+  <section id="risk-section" class="section-space lower-grid"><div class="panel heatmap-panel"><div class="section-heading"><h3>월별 수익률</h3><select id="detail-strategy" aria-label="상세 분석 전략"></select></div><div id="heatmap" class="table-scroll"></div><div class="heatmap-key"><span>손실</span><i></i><span>수익</span></div></div><div class="panel insights-panel"><div class="section-heading"><h3><span data-icon="sparkles"></span>결과 읽어보기</h3><span class="tiny-badge">계산 기반</span></div><div id="insights"></div><button id="metrics-help" class="text-button">지표가 궁금하다면 <span data-icon="book"></span></button></div></section>
+  <section id="transactions-section" class="panel table-panel section-space"><div class="section-heading"><div class="heading-with-caption"><h3>거래 내역</h3><span id="trade-count"></span></div><button class="button button-white small" id="export-trades"><span data-icon="download"></span>CSV</button></div><div class="table-scroll"><table id="trade-table"><thead><tr><th>체결 시각 (UTC)</th><th>자산</th><th>유형</th><th>가상 단위</th><th>거래금액 (원)</th><th>총비용 (원)</th></tr></thead><tbody></tbody></table></div><div class="pagination"><button class="button button-white small" id="prev-trades">이전</button><span id="trade-page">1 / 1</span><button class="button button-white small" id="next-trades">다음</button></div></section>
+  <footer><div><span class="footer-logo">FOLIO<span>LAB</span></span><p>더 나은 판단을 위한, 데이터로 하는 투자 실험.</p></div><p>과거 성과는 미래 수익을 보장하지 않습니다.<br>데이터 출처와 계산 가정은 <button id="source-footer">데이터 관리</button>에서 확인하세요.</p></footer>
+</main>
+<dialog id="search-dialog" class="dialog search-dialog"><div class="dialog-heading"><div><div class="eyebrow">ADD ASSET</div><h2>포트폴리오에 자산 추가</h2></div><button class="icon-button close-dialog" aria-label="닫기"><span data-icon="x"></span></button></div><div class="search-input"><span data-icon="search"></span><input id="asset-query" placeholder="종목명 또는 코드 검색" aria-label="종목 검색" autocomplete="off"></div><div class="search-filters segmented"><button class="selected" data-market="">전체</button><button data-market="KR">한국</button><button data-market="US">미국</button></div><p class="search-notice" id="search-notice"></p><div id="search-results" class="search-results" aria-live="polite"></div></dialog>
+<dialog id="guide-dialog" class="dialog guide-dialog"><div class="dialog-heading"><div><div class="eyebrow">HOW IT WORKS</div><h2>숫자 뒤의 의미를 이해하세요.</h2></div><button class="icon-button close-dialog" aria-label="닫기"><span data-icon="x"></span></button></div><div class="guide-content"><h3>어떻게 비교하나요?</h3><p>처음부터 같은 원화 예산을 가진 상황입니다. 분할매수에서 아직 투자하지 않은 돈도 현금으로 총자산에 포함됩니다. 월급처럼 매달 새 돈을 넣는 적립식과는 다릅니다.</p><div class="guide-cards"><article><h3>총수익률</h3><p>초기 예산 대비 최종 자산이 얼마나 늘거나 줄었는지 보여줍니다.</p><code>(최종 자산 ÷ 초기 예산 − 1) × 100</code></article><article><h3>최대낙폭 · MDD</h3><p>이전 최고 자산에서 가장 크게 하락한 비율입니다. −20%라면 최고점에서 20%까지 하락한 적이 있다는 뜻입니다.</p></article><article><h3>연환산 변동성</h3><p>자산 가치가 얼마나 크게 움직였는지 보여줍니다. 이 앱은 매일 같은 시각으로 평가하여 일별 표준편차에 √365를 곱합니다.</p></article><article><h3>분기 리밸런싱</h3><p>매 분기 목표 비중으로 되돌립니다. 먼저 매도하고 이후 매수하므로 양국의 시차와 비용으로 목표 비중에 오차가 생길 수 있습니다.</p></article></div><h3>첫 MVP의 계산 모형</h3><p>배당·분할 조정 가격으로 가상 소수단위를 매매합니다. 실제 주식 수량이나 배당 지급일별 현금 흐름을 재현하는 모형은 아닙니다. 배당 현금을 다시 더하지 않습니다.</p><p>원화·달러 현금과 환전비용을 반영하며, 미국 자산은 원화로 평가합니다. 매일 한국시간 09:00에 평가하고 종가 주문은 시장별로 실행합니다. 조기 폐장과 짧은 데이터 누락은 거래소 달력 검증이 아직 완전하지 않습니다.</p><p>세금·실제 결제 지연·슬리피지는 제외합니다. 처음과 끝의 일부 월은 부분 기간 수익률입니다.</p></div></dialog>
+<dialog id="data-dialog" class="dialog data-dialog"><div class="dialog-heading"><div><div class="eyebrow">DATA WORKSPACE</div><h2>데이터 관리</h2></div><button class="icon-button close-dialog" aria-label="닫기"><span data-icon="x"></span></button></div><div class="data-content"><div class="data-action"><div><h3>전체 종목 목록</h3><p>한국 KRX·ETF, 미국 NASDAQ 및 기타 거래소 목록을 동기화합니다. 가격은 선택한 종목만 수집합니다.</p></div><button class="button button-primary small" id="sync-catalog">목록 동기화</button></div><div id="catalog-status" class="status-box"></div><div class="data-action"><div><h3>가격 CSV 가져오기</h3><p>네트워크 없이도 직접 준비한 가격·환율로 분석할 수 있습니다.</p></div><button class="button button-white small" id="upload-csv"><span data-icon="upload"></span>CSV 선택</button><input hidden id="csv-file" type="file" accept=".csv,text/csv"></div><p class="csv-columns">date, symbol, name, market, currency, adjusted_close</p><p class="muted">한국: KR / KRW · 미국: US / USD · 환율: KRW=X / FX / KRW<br>환율 값은 1달러당 원화입니다. 시작일 이전 가격도 포함해 주세요.</p><label class="check-label"><input type="checkbox" id="confirm-adjusted">주가는 배당·분할 조정 가격이며, 기존 동일 종목의 업로드 데이터를 교체함을 확인했습니다.</label><a class="text-link" href="/api/csv-template" download="folio-price-template.csv">CSV 양식 다운로드</a><div id="import-status" aria-live="polite"></div><h3 class="source-title">최근 계산에 사용한 데이터</h3><div id="sources-list"></div><p class="data-disclaimer">데이터를 가져올 수 없으면 계산을 중단합니다. 실제 결과를 샘플 값으로 대체하지 않습니다. 공개 서비스에서는 원천 데이터의 표시·재배포 조건을 별도로 확인해야 합니다.</p></div></dialog>
+<dialog id="saved-dialog" class="dialog saved-dialog"><div class="dialog-heading"><div><div class="eyebrow">YOUR EXPERIMENTS</div><h2>저장한 포트폴리오</h2></div><button class="icon-button close-dialog" aria-label="닫기"><span data-icon="x"></span></button></div><div class="save-row"><input id="save-name" aria-label="저장 이름" placeholder="예: 주식·채권 균형 포트폴리오" maxlength="60"><button class="button button-primary" id="save-current">현재 구성 저장</button></div><p class="muted">이 브라우저에 투자 조건과 구성을 저장합니다.</p><div id="saved-list"></div></dialog>
+<div class="toast" id="toast" role="status" hidden></div>
+</body></html>

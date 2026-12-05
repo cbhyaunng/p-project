@@ -1,0 +1,21 @@
+# Secrets and local settings
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+# User prices, uploads and saved analyses
+/data/
+*.sqlite*
+*.db
+# Environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+node_modules/
+# Local outputs
+*.log
+*.zip
+.DS_Store

@@ -1,4 +1,4 @@
-# Folio Lab project instructions
+# Finvestige project instructions
 
 - Keep the application in real-data-only mode. Do not reintroduce sample prices or a demo mode.
 - Every project change must update all three documents together:
@@ -11,3 +11,7 @@
 - Never commit .env, credentials, data/, user price uploads, saved analyses, virtual environments or logs. Keep .env.example empty of credentials.
 - Keep the server local to 127.0.0.1. Publishing source does not authorize deploying a public website.
 - Run relevant existing checks for code changes. Do not claim live data or paid AI calls were verified unless they actually were.
+
+- Public product name is Finvestige (Fintech + Investment). Preserve existing storage keys and internal identifiers when changing branding.
+- All new pages must reuse static/theme.css and the landing site-header/brand/navigation/button/card conventions. Investment tools additionally reuse static/investment.css. Do not introduce a separate visual theme.
+- Login success returns to the landing route /.

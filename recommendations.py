@@ -7,17 +7,19 @@ import statistics
 import calendar
 import data_service as data
 import openai_ai
+import backtest_review
 from engine import InputError, number, timestamp
-from research_engine import simulate
+from backtest_engine import simulate
 
 FAMILIES={'allocation':'분산 중심','timing':'매수·매도 시점','band':'밴드 리밸런싱'}
-# Return, drawdown magnitude, volatility, cost. Lower risk score = conservative.
-RISK_WEIGHTS={1:[.10,.45,.35,.10],2:[.20,.35,.35,.10],3:[.35,.30,.25,.10],4:[.50,.25,.15,.10],5:[.65,.20,.10,.05]}
+# Return, drawdown, volatility, cost: common comparison baseline.
+DEFAULT_WEIGHTS=[.35,.30,.25,.10]
 
 
 def validate(raw):
     if not isinstance(raw,dict):raise InputError('입력 형식을 확인해 주세요.')
-    allowed=('mode','execution','model','capital','risk','horizon','priority','required','optional','allowAdditional','trainStart','trainEnd','start','end','feeKR','feeUS','feeFX','riskFree','maxDrawdown')
+    backtest_review.validate_option(raw)
+    allowed=('mode','execution','model','capital','horizon','priority','required','optional','allowAdditional','trainStart','trainEnd','start','end','feeKR','feeUS','feeFX','riskFree','maxDrawdown')
     r={k:raw[k] for k in allowed if k in raw}
     for k in ('trainStart','trainEnd','start','end'):
         try:r[k]=date.fromisoformat(raw[k])
@@ -25,9 +27,6 @@ def validate(raw):
     if not r['trainStart']<r['trainEnd']<r['start']<r['end']<=date.today():raise InputError('전략 선택 구간은 평가 구간보다 앞서야 합니다. 미래 날짜는 사용할 수 없습니다.')
     if (r['trainEnd']-r['trainStart']).days<90 or (r['end']-r['trainStart']).days>365*20:raise InputError('선택 구간은 최소 90일, 전체 구간은 최대 20년입니다.')
     r['capital']=number(raw.get('capital'),'투자 예산',10000,1e12)
-    risk=number(raw.get('risk',3),'투자성향',1,5)
-    if risk!=int(risk):raise InputError('투자성향은 다섯 단계 중 선택해 주세요.')
-    r['risk']=int(risk)
     r['horizon']=number(raw.get('horizon',36),'계획 투자기간',6,60)
     if r['horizon'] not in (6,12,36,60):raise InputError('계획 투자기간을 선택해 주세요.')
     # Calendar-month horizon, inclusive evaluation window.
@@ -79,7 +78,7 @@ def candidate_set(r):
 
 
 def score(candidates,r):
-    weights=RISK_WEIGHTS[r['risk']][:]
+    weights=DEFAULT_WEIGHTS[:]
     if r['priority']=='growth':weights[0]+=.15
     if r['priority']=='risk':weights[1]+=.10;weights[2]+=.05
     weights=[w/sum(weights) for w in weights]
@@ -93,7 +92,7 @@ def score(candidates,r):
     return dict(zip(['cagr','mdd','volatility','cost'],weights))
 
 
-def run(raw,progress=lambda stage,message:None):
+def run(raw,progress=lambda stage,message:None,owner_id=None):
     r=validate(raw);openai_ai.begin_run();progress('data','선택 종목의 가격·환율과 준비 구간을 확인하고 있어요.')
     symbols=r['required']+r['optional'];series={};checks=[]
     warm=r['trainStart']-timedelta(days=420)
@@ -126,12 +125,12 @@ def run(raw,progress=lambda stage,message:None):
     if missing:raise InputError('과거 낙폭 조건을 만족하는 후보가 없습니다: '+', '.join(missing)+'. 조건을 자동 완화하지 않았습니다.')
     ai={'status':'disabled','message':'사용자가 규칙 기반 비교를 선택했습니다. AI 추천이 아닙니다.','model':None,'promptVersion':openai_ai.PROMPT_VERSION,
         'provider':'OpenAI','generationSettings':dict(openai_ai.GENERATION_SETTINGS)}
-    selection=[{'family':f,'candidate_id':next(c['id'] for c in short if c['family']==f),'focus': 'return' if r['risk']>=4 else 'mdd' if r['risk']<=2 else 'volatility'} for f in FAMILIES]
+    selection=[{'family':f,'candidate_id':next(c['id'] for c in short if c['family']==f),'focus': 'return' if r['priority']=='growth' else 'mdd' if r['priority']=='risk' else 'volatility'} for f in FAMILIES]
     if r['execution']=='ai':
         progress('ai','GPT-5.4가 선택 구간의 적격 후보를 검토하고 있어요.')
         try:
             info=openai_ai.model_info(r['model'])
-            selection=openai_ai.choose(r['model'],{'risk':r['risk'],'priority':r['priority'],'horizon':r['horizon']},short)
+            selection=openai_ai.choose(r['model'],{'priority':r['priority'],'horizon':r['horizon']},short)
             ai.update(status='success',message='GPT-5.4가 후보를 선택했습니다. 수치와 설명 근거는 계산 엔진으로 검증합니다.',model=info)
         except openai_ai.AIError as e:ai.update(status='failed',message=str(e)+' 규칙 기반 상위 후보를 표시합니다. AI 추천이 아닙니다.')
     # Freeze selection before any holdout evaluation occurs.
@@ -166,25 +165,36 @@ def run(raw,progress=lambda stage,message:None):
                 limitations=['현재 상장 종목 선택에 따른 생존편향이 있습니다.','조기 폐장·거래정지·짧은 누락은 완전히 검증하지 못합니다.',
                              '현금 이자·세금·슬리피지·실제 결제 지연은 제외합니다.','최종 평가점은 종료일 다음 날 한국시간 09:00입니다.',
                              '설문 성향은 공인 투자 적합성 진단이 아니며 과거 낙폭 한도는 미래 손실 상한이 아닙니다.'])
+    result['review']=backtest_review.review(result,raw.get('reviewAI',False) and ai['status']!='failed' and not ai.get('summaryError'),progress)
+    if raw.get('reviewAI') and (ai['status']=='failed' or ai.get('summaryError')):
+        result['review']['ai'].update(status='skipped',message='앞선 AI 호출 실패로 추가 유료 해설을 실행하지 않았습니다.')
+    result['config']['reviewAI']=raw.get('reviewAI',False)
+    ai['usage']=openai_ai.usage()
     progress('save','계산 결과와 AI 선택 기록을 로컬에 저장하고 있어요.')
-    with data.connection() as con:
-        con.execute('CREATE TABLE IF NOT EXISTS research_runs(id TEXT PRIMARY KEY,created TEXT,payload TEXT)')
-        ident=hashlib.sha256(json.dumps(result,sort_keys=True).encode()).hexdigest()[:20]
+    with data.LOCK,data.connection() as con:
+        ensure_research_schema(con)
+        ident=hashlib.sha256(json.dumps([owner_id,result],sort_keys=True).encode()).hexdigest()[:20]
         result['id']=ident
-        con.execute('INSERT INTO research_runs VALUES(?,?,?)',(ident,result['createdAt'],json.dumps(result,ensure_ascii=False,allow_nan=False)))
+        con.execute('INSERT INTO research_runs(id,created,payload,owner_id) VALUES(?,?,?,?)',(ident,result['createdAt'],json.dumps(result,ensure_ascii=False,allow_nan=False),owner_id))
     return result
 
 
-def saved(ident=None):
-    with data.connection() as con:
-        con.execute('CREATE TABLE IF NOT EXISTS research_runs(id TEXT PRIMARY KEY,created TEXT,payload TEXT)')
+def ensure_research_schema(con):
+    con.execute('CREATE TABLE IF NOT EXISTS research_runs(id TEXT PRIMARY KEY,created TEXT,payload TEXT,owner_id TEXT)')
+    if 'owner_id' not in {row[1] for row in con.execute('PRAGMA table_info(research_runs)')}:
+        con.execute('ALTER TABLE research_runs ADD COLUMN owner_id TEXT')
+
+
+def saved(ident=None,owner_id=None):
+    with data.LOCK,data.connection() as con:
+        ensure_research_schema(con)
         if ident:
-            row=con.execute('SELECT payload FROM research_runs WHERE id=?',(ident,)).fetchone()
+            row=con.execute('SELECT payload FROM research_runs WHERE id=? AND owner_id IS ?',(ident,owner_id)).fetchone()
             if not row:raise InputError('저장한 결과를 찾을 수 없습니다.')
             result=json.loads(row[0])
             if result.get('config',{}).get('mode')!='live':raise InputError('실제 데이터 분석 결과만 열 수 있습니다.')
             return result
-        rows=con.execute('SELECT id,created,payload FROM research_runs ORDER BY created DESC')
+        rows=con.execute('SELECT id,created,payload FROM research_runs WHERE owner_id IS ? ORDER BY created DESC',(owner_id,))
         items=[]
         for x in rows:
             config=json.loads(x['payload']).get('config',{})

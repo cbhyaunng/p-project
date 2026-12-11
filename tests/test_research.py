@@ -165,7 +165,7 @@ class Pipeline(unittest.TestCase):
 
     def test_request_constraints(self):
         changes=[{'trainEnd':'2021-07-01'},{'required':['TEST.KS']},{'optional':['EXTRA.KS']},
-                 {'required':['TEST.KS','TEST.KS']},{'end':'2021-09-01'},{'risk':2.5},{'feeFX':float('nan')}]
+                 {'required':['TEST.KS','TEST.KS']},{'end':'2021-09-01'},{'feeFX':float('nan')}]
         for change in changes:
             with self.assertRaises(InputError):rec.validate(setup_request(**change))
 
@@ -203,7 +203,7 @@ class AsyncAPI(unittest.TestCase):
         h=object.__new__(server.Handler);h.path='/api/recommend';payload=json.dumps(setup_request()).encode()
         h.headers={'X-Folio-Token':server.TOKEN,'Content-Length':str(len(payload)),'Host':'127.0.0.1:8765','Origin':'http://127.0.0.1:8765'}
         h.rfile=io.BytesIO(payload);out=[];h.json=lambda c,v:out.append((c,v))
-        with patch.object(server,'start_research',return_value={'job':'abc'}) as start:h.do_POST()
+        with patch.object(server,'start_research',return_value={'job':'abc'}) as start, patch.object(server.accounts,'require_user',return_value={'id':'test-owner'}):h.do_POST()
         self.assertEqual(out,[(202,{'job':'abc'})]);start.assert_called_once()
 
     def test_job_snapshot_not_found(self):

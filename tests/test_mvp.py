@@ -1,4 +1,4 @@
-"""Deterministic accounting, browser/Python parity and adapter regression tests."""
+"""Deterministic accounting, single-engine routing and adapter regression tests."""
 import copy
 import io
 import json
@@ -98,20 +98,9 @@ class Accounting(unittest.TestCase):
             raw=request([dict(symbol='TEST',weight=w) for w in weights])
             with self.assertRaises(engine.InputError):engine.validate_request(raw)
 
-    def test_browser_python_parity(self):
-        raw=request([dict(symbol='TEST.KS',weight=40),dict(symbol='TEST',weight=60)],feeKR=.15,feeUS=.2,feeFX=.3)
-        inputs={'TEST.KS':series(price=lambda d:100+d.month*2+d.day%7),
-                'TEST':series('TEST','USD',lambda d:80+d.month*5-d.day%9)}
-        fx_bars=fx(lambda d:1000+d.month*8-d.day)
-        expected=engine.backtest(copy.deepcopy(raw),inputs,fx_bars)
-        script="const fs=require('fs'),m=require('./static/offline.js'),p=JSON.parse(fs.readFileSync(0,'utf8')); process.stdout.write(JSON.stringify(m.backtest(p.raw,p.series,p.fx)));"
-        actual=json.loads(subprocess.run(['node','-e',script],input=json.dumps(dict(raw=raw,series=inputs,fx=fx_bars)),text=True,capture_output=True,cwd=ROOT,check=True).stdout)
-        for a,b in zip(actual,expected):
-            for k,v in b['metrics'].items():self.assertAlmostEqual(a['metrics'][k],v,places=7,msg=k)
-            self.assertEqual(len(a['trades']),len(b['trades']))
-            for x,y in zip(a['points'],b['points']):
-                self.assertEqual(x['date'],y['date'])
-                self.assertAlmostEqual(x['value'],y['value'],places=7)
+    def test_browser_does_not_run_a_second_engine(self):
+        script = "const m=require('./static/offline.js');try{m.backtest({});process.exit(1)}catch(e){if(!e.message.includes('127.0.0.1:8765/backtest'))process.exit(2)}"
+        subprocess.run(['node','-e',script],cwd=ROOT,check=True)
 
 
 class DataAndAPI(unittest.TestCase):

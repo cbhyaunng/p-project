@@ -11,11 +11,13 @@ import threading
 import time
 import urllib.request
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from contextlib import contextmanager
 from engine import InputError, timestamp
+import catalog_sources
 
 BASE = Path(__file__).resolve().parent
 DB = BASE/'data'/'market.sqlite3'
@@ -72,7 +74,7 @@ def normalize(symbol):
     if not re.fullmatch(r'[A-Z0-9^][A-Z0-9.^=\-]{0,23}',s):
         raise InputError('종목 코드 형식을 확인해 주세요.')
     if s.startswith('DEMO-'):raise InputError('실제 종목 코드를 선택해 주세요.')
-    if re.fullmatch(r'\d{6}',s): s += '.KS'
+    if re.fullmatch(r'[0-9][0-9A-Z]{5}',s): s += '.KS'
     return s
 
 
@@ -85,68 +87,50 @@ def instrument(symbol):
     return {'symbol':symbol,'name':symbol,'market':market,'currency':'KRW' if market=='KR' else 'USD','type':'유형 확인 전','source':'direct'}
 
 
-def fetch_text(url):
-    request=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0 FolioLab/1.0'})
-    with urllib.request.urlopen(request,timeout=12) as response:
-        return response.read(15_000_000).decode('utf-8-sig')
-
-
 def catalog_status():
     with connection() as con:
         counts=[dict(x) for x in con.execute('SELECT market,source,count(*) AS count FROM instruments GROUP BY market,source')]
         meta=con.execute("SELECT payload FROM meta WHERE key='catalog'").fetchone()
-    return {'counts':counts,'sync':json.loads(meta[0]) if meta else None,
-            'notice':'전체 목록은 동기화 후 제공됩니다. 초기 목록은 빠른 선택용이며 전체 목록이 아닙니다.'}
+    sync=json.loads(meta[0]) if meta else None
+    if not sync:
+        notice='목록 동기화 전입니다. 초기 23개는 빠른 선택용이며 종목 코드 직접 조회도 가능합니다.'
+    elif sync.get('errors'):
+        notice='일부 목록을 가져오지 못했습니다. 성공한 출처만 갱신했고, 실패한 출처는 기존 목록을 유지했습니다.'
+    else:
+        notice='설정된 출처의 목록을 수집했습니다. 종목명·코드로 검색하세요. 전체 상장 종목의 완전성을 보장하는 뜻은 아닙니다.'
+    return {'counts':counts,'sync':sync,'notice':notice}
 
 
 def sync_catalog():
-    rows, errors, completed=[],[],[]
-    for label,url,key in [
-        ('NASDAQ','https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt','Symbol'),
-        ('US_OTHER','https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt','ACT Symbol')]:
-        try:
-            count=0
-            for r in csv.DictReader(io.StringIO(fetch_text(url)),delimiter='|'):
-                s=r.get(key,'')
-                if not s or s.startswith('File Creation') or r.get('Test Issue')=='Y':continue
-                name=r.get('Security Name','')
-                if re.search(r'\b(warrants?|units?|rights?)\b',name,re.I): continue
-                s=s.replace('.','-')
-                try: normalize(s)
-                except InputError:continue
-                rows.append((s,name,'US','USD','ETF' if r.get('ETF')=='Y' else '주식',label,time.time()))
-                count+=1
-            if not count: raise ValueError('empty list')
-            completed.append(label)
-        except Exception:
-            errors.append(f'{label}: 종목 목록을 가져오지 못했습니다. 네트워크 또는 제공처 상태를 확인해 주세요.')
-    try:
-        import FinanceDataReader as fdr
-    except ImportError:
-        errors.append('한국 전체 목록: finance-datareader 설치가 필요합니다. requirements.txt를 설치해 주세요.')
-        fdr=None
-    if fdr:
-        for source in ('KRX','ETF/KR'):
+    rows, errors, completed, warnings, details=[],[],[],[],{}
+    jobs = {'NASDAQ':lambda:catalog_sources.load_us('NASDAQ'),
+            'US_OTHER':lambda:catalog_sources.load_us('US_OTHER'),
+            'KRX':catalog_sources.load_kr,'ETF/KR':catalog_sources.load_etf}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures={source:pool.submit(fn) for source,fn in jobs.items()}
+        for source,future in futures.items():
             try:
-                frame=fdr.StockListing(source)
-                count=0
-                for r in frame.to_dict('records'):
-                    s=str(r.get('Code',r.get('Symbol',''))).zfill(6)
-                    if not re.fullmatch(r'\d{6}',s):continue
-                    suffix='.KQ' if str(r.get('Market','')).upper()=='KOSDAQ' else '.KS'
-                    rows.append((s+suffix,str(r.get('Name',s)),'KR','KRW','ETF' if source=='ETF/KR' else '주식',source,time.time()))
-                    count+=1
-                if not count: raise ValueError('empty list')
+                records,info=future.result()
+                # Stage each complete source before touching the database.
+                if not records:raise catalog_sources.CatalogError('목록이 비어 있습니다.')
+                known_types={s:k for s,_,_,k in SHORTCUTS}
+                batch=[(s,n,m,c,known_types.get(s,k) if k=='ETF' else k,source,time.time())
+                       for s,n,m,c,k in records]
+                rows.extend(batch)
                 completed.append(source)
-            except Exception:
-                errors.append(f'{source}: 종목 목록 수집에 실패했습니다.')
+                details[source]={**info,'count':len(batch)}
+                warnings.extend(f'{source}: {w}' for w in info.get('warnings',[]))
+            except Exception as exc:
+                errors.append(f'{source}: {catalog_sources.error_detail(exc)}')
     with LOCK, connection() as con:
         # Refresh each successfully fetched source atomically, retaining failed sources.
         for source in completed:
             con.execute('DELETE FROM instruments WHERE source=?',(source,))
         con.executemany('INSERT OR REPLACE INTO instruments VALUES(?,?,?,?,?,?,?)',rows)
         status={'updated':datetime.now(timezone.utc).isoformat(),'loaded':len(rows),'sources':completed,'errors':errors,
-                'complete':False,'coverageNote':'수집 성공과 전체 상장 범위의 완전성 검증은 별개입니다. 장외·상장폐지 종목 제외.'}
+                'status':'success' if not errors else ('partial' if completed else 'failed'),
+                'details':details,'warnings':warnings,
+                'complete':False,'coverageNote':'상장 목록의 완전성·모든 종목의 가격 계산 가능 여부는 미검증입니다. 코넥스·장외·상장폐지 종목은 제외합니다.'}
         con.execute('INSERT OR REPLACE INTO meta VALUES(?,?)',('catalog',json.dumps(status,ensure_ascii=False)))
     return status
 
@@ -159,14 +143,14 @@ def search(q='',market='',mode='live'):
         rows=con.execute("SELECT * FROM instruments WHERE (name LIKE ? ESCAPE '\\' OR symbol LIKE ? ESCAPE '\\') AND (?='' OR market=?) ORDER BY CASE WHEN symbol=? THEN 0 ELSE 1 END,source='shortcut' DESC,name LIMIT 40",('%'+escaped+'%','%'+escaped+'%',market,market,q.upper())).fetchall()
     result=[dict(x) for x in rows]
     # No whitelist: direct tickers are accepted even before full catalogue sync.
-    if q and re.fullmatch(r'(?:\d{6}(?:\.(?:KS|KQ))?|[A-Za-z][A-Za-z0-9.\-]{0,14})',q):
+    if q and re.fullmatch(r'(?:[0-9][0-9A-Za-z]{5}(?:\.(?:KS|KQ))?|[A-Za-z][A-Za-z0-9.\-]{0,14})',q):
         s=normalize(q)
         if not any(x['symbol']==s for x in result):
             x=instrument(s)
             if not market or x['market']==market:result.append(x)
-        if re.fullmatch(r'\d{6}',q) and not any(x['symbol']==q+'.KQ' for x in result):
+        if re.fullmatch(r'[0-9][0-9A-Za-z]{5}',q) and not any(x['symbol']==q.upper()+'.KQ' for x in result):
             result.append(instrument(q+'.KQ'))
-    return {'items':result,'notice':'전체 목록 미동기화 상태에서는 빠른 선택·코드 직접 조회를 이용할 수 있습니다. 한국 코스닥은 .KQ를 선택하세요.'}
+    return {'items':result,'notice':catalog_status()['notice']+' 검색 결과는 최대 40개이며 직접 코드 후보가 추가될 수 있습니다. 코스닥은 .KQ를 선택하세요.'}
 
 
 def bar_time(d,market):

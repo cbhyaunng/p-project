@@ -87,6 +87,7 @@ async function runBacktest(){
 }
 function renderResults(){
  const result=state.response;if(!result)return;
+ window.FinvestigeReports?.mountAfter($('#results-content'),result);
  $('#results-content').hidden=false;$('#empty-result').hidden=true;$('#risk-section').hidden=false;$('#transactions-section').hidden=false;
  $('#export').disabled=false;$('#export-trades').disabled=false;
  $('#result-period').textContent=`${result.config.start.replaceAll('-','.')} – ${result.config.end.replaceAll('-','.')} · 실제 데이터`;

@@ -6,47 +6,43 @@
   <meta name="description" content="투자 전략과 과거 데이터를 비교해 보세요.">
   <link rel="icon" href="/folio-mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/home.css"><link rel="stylesheet" href="/theme.css">
-  <script src="/account.js" defer></script><script src="/home.js" defer></script>
+  <script src="/service.js" defer></script>
+<script src="/account.js" defer></script><script src="/home.js" defer></script>
+<link rel="stylesheet" href="/service.css">
 </head>
 <body>
 <a class="skip-link" href="#main">본문으로 이동</a>
 <header class="site-header"><div class="header-inner">
   <a class="brand" href="/" aria-label="Finvestige 홈"><img src="/folio-mark.svg" width="32" height="32" alt=""><span>Fin<span class="brand-blue">vestige</span></span></a>
-  <nav aria-label="주요 메뉴"><a href="/ai-strategy" data-nav="ai">AI 투자 전략</a><a href="/rule-strategies">룰베이스 전략</a><a href="/backtest">백테스트</a><a href="/stock-analysis">AI 종목 분석</a><a href="/experiment-lab">AI 성능 실험실</a></nav>
+  <nav aria-label="주요 메뉴"><a href="/strategy-hub" data-nav="hub">내 투자 전략 vs AI</a><a href="/portfolio-diagnosis">AI 포트폴리오 진단</a><a href="/stock-analysis">AI 종목 분석</a><a href="/experiment-lab">AI 투자 실험실</a></nav>
   <div class="header-actions"><a href="/login" class="header-result" id="account-link">구글 로그인</a>
 </div></div></header>
 <main id="main">
 <section id="home-page" class="page" hidden>
   <div class="hero wrap">
-    <div class="hero-copy"><div class="eyebrow"><span class="status-dot"></span> 데이터로 비교하는 투자</div>
-      <h1>좋은 투자의 시작은,<br><span>전략을 비교하는 것부터.</span></h1>
-      <p class="hero-description">투자 목적과 조건을 정하고, 전략의 차이를 비교해 보세요.<br class="desktop-only"> 막연한 감 대신, 이해할 수 있는 근거와 함께.</p>
-      <div class="hero-actions"><a class="button primary" href="/ai-strategy">AI 투자전략 찾기 →</a><a class="button secondary" href="/rule-strategies">룰베이스 전략 비교 →</a><a class="button secondary" href="/stock-analysis">AI 종목 분석 →</a><a class="hero-secondary" href="#explore">Finvestige 둘러보기 <span>↓</span></a></div>
-      <p class="brand-story"><strong>Fintech + Investment, Finvestige.</strong><br>최신 핀테크 기술로, 믿을 수 있는 투자의 기준을 만듭니다.</p>
+    <div class="hero-copy">
+      <h1>같은 조건에서<br><span>투자 전략을 비교합니다</span></h1>
+      <p class="hero-description">내 매매 규칙을 AI와 비교하거나, 같은 자료를 받은 AI 모델들의 투자 판단을 실험하세요.</p>
+      <div class="hero-actions"><a class="button primary" href="/strategy-hub">내 투자 전략 vs AI 시작</a><a class="button secondary" href="/portfolio-diagnosis">포트폴리오 진단</a><a class="button secondary" href="/stock-analysis">종목 분석</a></div>
     </div>
-    <div class="hero-art" aria-label="투자 전략을 비교하는 과정">
-      <div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><div class="art-spark spark-one">✧</div><div class="art-spark spark-two">+</div>
-      <div class="art-tag"><span class="small-check">✓</span> 수익과 위험을 함께 비교</div>
-      <div class="profile-illustration"><div class="illustration-top"><span>INVESTMENT STRATEGIES</span><span class="tiny-dots">•••</span></div><div class="illustration-title">같은 투자금,<br>다른 투자전략.</div>
-        <div class="profile-orb"><div class="orb-center"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M20 49V16h29M20 31h23"/><path d="M34 49V39h15"/></svg></div><span class="orb-point point-a"></span><span class="orb-point point-b"></span><span class="orb-point point-c"></span></div>
-        <div class="profile-spectrum"><i></i><i></i><i></i><i></i><i></i></div><div class="spectrum-labels"><span>일시금 투자</span><span>적립식 투자</span></div>
-      </div>
-      <div class="art-note"><span class="note-icon">↗</span><div><strong>나만의 투자 방향</strong><span>종목부터 전략까지</span></div></div>
-    </div>
+    <nav class="hero-preview strategy-start" aria-label="전략 비교 방식">
+      <h2>어떻게 비교할까요?</h2>
+      <a href="/strategy-hub"><strong>내 투자 전략 vs AI</strong><span>내 규칙은 AI와 기존 매매 전략보다 좋은 성과를 냈을까?</span></a>
+      <a href="/experiment-lab"><strong>AI 투자 실험실</strong><span>모델과 입력 정보를 바꾸면 수익률과 비용은 어떻게 달라질까?</span></a>
+    </nav>
   </div>
-  <section class="explore wrap" id="explore" aria-labelledby="explore-title"><div class="section-heading"><div><span class="eyebrow">YOUR INVESTMENT LAB</span><h2 id="explore-title">투자 고민, 여기서 시작해 보세요.</h2></div><p>지금 나에게 필요한 단계부터.</p></div>
-    <div class="feature-grid"><a class="feature-card featured" href="/stock-analysis"><div class="feature-top"><span class="feature-icon">◎</span><span class="card-label">종목별 분석</span></div><span class="feature-number">01 / ANALYZE</span><h3>AI 종목 분석</h3><p>재무·주가·뉴스·위험을 분석하고<br>투자 판단에 필요한 근거를 확인합니다.</p><div class="feature-bottom"><span>한국·미국 주식 분석</span><span class="circle-arrow">↗</span></div></a>
-
-      <a class="feature-card" href="/ai-strategy"><div class="feature-top"><span class="feature-icon lavender">✧</span><span class="card-label quiet">투자 조건 설정</span></div><span class="feature-number">02 / EXPLORE</span><h3>AI 투자 전략 찾기</h3><p>투자 목적과 조건을 바탕으로<br>전략의 수익과 위험을 살펴봐요.</p><div class="feature-bottom"><span>나의 조건으로 전략 탐색</span><span class="circle-arrow">↗</span></div></a>
-      <a class="feature-card" href="/backtest"><div class="feature-top"><span class="feature-icon mint">⌁</span><span class="card-label quiet">직접 조건 설정</span></div><span class="feature-number">03 / COMPARE</span><h3>원하는 조건으로 백테스트</h3><p>궁금했던 자산과 투자방식을 선택하고<br>과거에는 어떤 차이가 있었는지 확인해요.</p><div class="feature-bottom"><span>실제 과거 데이터로 비교</span><span class="circle-arrow">↗</span></div></a>
+  <section class="explore wrap" id="explore" aria-labelledby="explore-title"><div class="section-heading"><div><h2 id="explore-title">주요 분석 도구</h2></div><p>목적에 맞는 도구를 선택해 바로 시작할 수 있습니다.</p></div>
+    <div class="feature-grid"><a class="feature-card featured" href="/strategy-hub"><div class="feature-top"><span class="card-label">전략 비교</span></div><h3>내 투자 전략 vs AI</h3><p>내 전략을 AI 한 모델과 매수 후 보유, 이동평균, RSI 전략에 견줘 보고 매매 시점과 손실폭을 확인합니다.</p><div class="feature-bottom"><span>수익률 · 최대낙폭</span><span>열기</span></div></a>
+      <a class="feature-card" href="/portfolio-diagnosis"><div class="feature-top"><span class="card-label quiet">포트폴리오 점검</span></div><h3>AI 포트폴리오 진단</h3><p>보유 종목과 수량을 입력하면 실제 현재가·환율로 비중과 상관관계를 계산하고 강점·위험·개선안을 정리합니다.</p><div class="feature-bottom"><span>현황 계산 · 다각도 진단</span><span>열기</span></div></a>
+      <a class="feature-card" href="/experiment-lab"><div class="feature-top"><span class="card-label quiet">비교 실험</span></div><h3>AI 투자 실험실</h3><p>AI 모델과 분석 자료의 종류, 입력 길이에 따라 투자 판단과 성과가 어떻게 달라지는지 확인합니다.</p><div class="feature-bottom"><span>모델 · 정보 · 비용 비교</span><span>열기</span></div></a>
     </div>
   </section>
-  <section class="principles wrap"><div><span class="eyebrow">LESS GUESSWORK. MORE UNDERSTANDING.</span><h2>숫자 너머의 이유까지.</h2><p>수익률 하나보다, 내게 맞는 기준을 찾는 일이 중요하니까요.</p></div><div class="principle-items"><article><span>01</span><h3>나의 기준으로</h3><p>투자금과 기간, 목적을 설정합니다.</p></article><article><span>02</span><h3>근거를 살펴보고</h3><p>과거 수익과 손실의 크기를 비교해요.</p></article><article><span>03</span><h3>언제든 다시</h3><p>조건을 바꿔 전략을 다시 비교합니다.</p></article></div></section>
+  <section class="principles wrap"><div><h2>동일한 기준, 투명한 계산</h2><p>모든 전략을 같은 백테스트 엔진과 실제 시장 데이터로 계산합니다.</p></div><div class="principle-items"><article><h3>공통 평가 조건</h3><p>투자금, 평가 기간, 매매·환전 비용을 한 번 설정해 여러 전략에 동일하게 적용합니다.</p></article><article><h3>수익과 위험 병행</h3><p>누적수익률뿐 아니라 최대낙폭(MDD), 샤프비율, 거래비용과 체결 내역을 함께 확인합니다.</p></article><article><h3>계정별 기록 저장</h3><p>실행한 비교와 진단 결과는 계정에 저장되어 언제든 다시 열람하고 조건을 수정할 수 있습니다.</p></article></div></section>
 </section>
 <section id="ai-page" class="page wrap bridge-wrap" hidden><div id="bridge-body"></div></section>
 <section id="account-page" class="page wrap account-wrap" hidden><div id="account-body"></div></section>
 </main>
 <div class="storage-notice" id="storage-notice" role="status" hidden></div>
-<footer class="site-footer wrap"><div><a class="brand footer-brand" href="/"><img src="/folio-mark.svg" alt="" width="24" height="24"><span>Fin<span class="brand-blue">vestige</span></span></a><span>투자를 위한 나만의 실험실</span></div><p>과거 성과는 미래 수익을 보장하지 않습니다.<br><span id="account-footer">로그인 후 실행한 분석은 계정에 저장됩니다.</span></p></footer>
+<footer class="site-footer wrap"><div><a class="brand footer-brand" href="/"><img src="/folio-mark.svg" alt="" width="24" height="24"><span>Fin<span class="brand-blue">vestige</span></span></a><span>데이터 기반 투자 분석 도구</span></div><p>과거 성과는 미래 수익을 보장하지 않습니다.<br><span id="account-footer">로그인 후 실행한 분석은 계정에 저장됩니다.</span></p></footer>
 <noscript><p class="noscript">서비스를 사용하려면 브라우저에서 JavaScript를 활성화해 주세요.</p></noscript>
 </body></html>

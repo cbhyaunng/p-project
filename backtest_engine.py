@@ -10,7 +10,7 @@ import math
 import statistics
 from backtest_types import InputError, timestamp
 
-ENGINE_VERSION = "unified-1.1"
+ENGINE_VERSION = "unified-1.2"
 
 DAY = 86400
 
@@ -98,7 +98,7 @@ def rule_weights(family, history, base):
     raise InputError('지원하지 않는 배분 규칙입니다.')
 
 
-def simulate(candidate, series, fx_bars, start, end, capital, fee_kr=0, fee_us=0, fx_fee=0, risk_free=0, *, schedule=None, require_all_purchases=False):
+def simulate(candidate, series, fx_bars, start, end, capital, fee_kr=0, fee_us=0, fx_fee=0, risk_free=0, *, schedule=None, require_all_purchases=False, policy=None):
     """Signals observe a close; eligible orders execute strictly after that close.
 
     Timing portfolios use independent cash sleeves. Band portfolios pool cash.
@@ -148,8 +148,27 @@ def simulate(candidate, series, fx_bars, start, end, capital, fee_kr=0, fee_us=0
     # Each timing asset owns its initial budget and all its later proceeds.
     cash={s:{'KRW':capital*weights[s],'USD':0.0} for s in symbols} if family=='timing' else {'pool':{'KRW':capital,'USD':0.0}}
     account=lambda s:cash[s if family=='timing' else 'pool']
-    fx=None;events={};times={s:[] for s in symbols};orders={};trades=[];points=[];signals=[]
-    target=None;rebalances=0
+    fx=None;events={};times={s:[] for s in symbols};orders={};trades=[];points=[];signals=[];ledger=[]
+    target=None;rebalances=0;policy_signal=None;policy_signal_id=None
+    seq_counter=0;sig_counter=0;ord_counter=0
+    def next_seq():
+        nonlocal seq_counter; seq_counter+=1; return seq_counter
+    def next_sig():
+        nonlocal sig_counter; sig_counter+=1; return f'S{sig_counter:05d}'
+    def next_ord():
+        nonlocal ord_counter; ord_counter+=1; return f'O{ord_counter:05d}'
+    def iso_utc(ts_val):
+        return datetime.fromtimestamp(ts_val,timezone.utc).isoformat()
+    def record_ledger(kind,t,account_id,symbol=None,currency='KRW',units_delta=0.0,
+                      cash_krw=0.0,cash_usd=0.0,price=None,fx_val=None,fee_krw=0.0,fx_fee_krw=0.0,
+                      signal_id=None,order_id=None,reason=''):
+        seq=next_seq()
+        ledger.append(dict(
+            sequence=seq,eventId=f'E{seq:06d}',signalId=signal_id,orderId=order_id,accountId=account_id,
+            kind=kind,timeUTC=iso_utc(t),symbol=symbol,currency=currency,
+            unitsDelta=units_delta,cashDeltaKRW=cash_krw,cashDeltaUSD=cash_usd,
+            price=price,fx=fx_val,feeKRW=fee_krw,fxFeeKRW=fx_fee_krw,reason=reason,
+        ))
     def event(t,kind,s=None,p=None):events.setdefault(t,[]).append((kind,s,p))
     def ordered_bars(bars):
         ordered = sorted(bars, key=lambda b: b['ts'])
@@ -171,6 +190,12 @@ def simulate(candidate, series, fx_bars, start, end, capital, fee_kr=0, fee_us=0
         elif b['ts']<t1:event(b['ts'],'fx',p=b['price'])
     if any(series[s]['currency']=='USD' for s in symbols) and fx is None:raise InputError('시작 이전 환율이 필요합니다.')
     fx=fx or 1
+    # Initial capital deposit ledger events (per timing sleeve or shared pool)
+    if family=='timing':
+        for s in symbols:
+            record_ledger('deposit',t0,s,symbol=None,currency='KRW',cash_krw=capital*weights[s],fx_val=fx,reason='초기 투자금')
+    else:
+        record_ledger('deposit',t0,'pool',symbol=None,currency='KRW',cash_krw=capital,fx_val=fx,reason='초기 투자금')
     if plan and require_all_purchases:
         for t, row in plan.items():
             if row['initialPurchase'] or (t != t0 and row['deposit']):
@@ -181,14 +206,16 @@ def simulate(candidate, series, fx_bars, start, end, capital, fee_kr=0, fee_us=0
     def cash_value():return sum(a['KRW']+a['USD']*fx for a in cash.values())
     def value(s):return units[s]*prices[s]*(fx if series[s]['currency']=='USD' else 1)
     def total():return cash_value()+sum(value(s) for s in symbols)
-    def log(t,s,side,q,gross,fee,exchange,signal):
+    def acct_id(s):return s if family=='timing' else 'pool'
+    def log(t,s,side,q,gross,fee,exchange,signal,signal_id,order_id):
         a=account(s)
-        trades.append(dict(timestamp=t,date=datetime.fromtimestamp(t,timezone.utc).isoformat(),symbol=s,
+        trades.append(dict(timestamp=t,date=iso_utc(t),symbol=s,
                            name=series[s]['name'],side=side,units=q,price=prices[s],currency=series[s]['currency'],
                            amountKRW=gross,feeKRW=fee,fxFeeKRW=exchange,fx=fx,cashKRW=a['KRW'],cashUSD=a['USD'],
-                           signalAt=datetime.fromtimestamp(signal,timezone.utc).isoformat()))
-    def buy(s,budget,t,signal):
+                           signalAt=iso_utc(signal),signalId=signal_id,orderId=order_id,accountId=acct_id(s)))
+    def buy(s,budget,t,signal,signal_id,order_id):
         a=account(s);usd=series[s]['currency']=='USD'
+        krw_before,usd_before=a['KRW'],a['USD']
         budget=max(0,min(budget,a['KRW']+a['USD']*fx-reserved));exchange=0
         if budget<1e-8:return
         if usd:
@@ -204,26 +231,44 @@ def simulate(candidate, series, fx_bars, start, end, capital, fee_kr=0, fee_us=0
             exchange=sold*fx*fx_fee;a['USD']-=sold;a['KRW']+=sold*fx-exchange
             amount=min(budget,max(0,a['KRW']-reserved));a['KRW']-=amount
             qty=amount/(prices[s]*(1+fee_kr));fee=qty*prices[s]*fee_kr
-        units[s]+=qty;log(t,s,'매수',qty,qty*prices[s]*(fx if usd else 1),fee,exchange,signal)
-    def sell(s,qty,t,signal):
+        units[s]+=qty
+        gross_krw=qty*prices[s]*(fx if usd else 1)
+        log(t,s,'매수',qty,gross_krw,fee,exchange,signal,signal_id,order_id)
+        record_ledger('buy',t,acct_id(s),symbol=s,currency=series[s]['currency'],units_delta=qty,
+                      cash_krw=a['KRW']-krw_before,cash_usd=a['USD']-usd_before,
+                      price=prices[s],fx_val=fx,fee_krw=fee,fx_fee_krw=exchange,
+                      signal_id=signal_id,order_id=order_id,reason='매수 체결')
+    def sell(s,qty,t,signal,signal_id,order_id):
         a=account(s);qty=min(qty,units[s]);usd=series[s]['currency']=='USD'
+        if qty<=1e-12:return
+        krw_before,usd_before=a['KRW'],a['USD']
         gross=qty*prices[s];fee=gross*(fee_us if usd else fee_kr)
         a['USD' if usd else 'KRW']+=gross-fee;units[s]-=qty
-        if qty>1e-12:log(t,s,'매도',qty,gross*(fx if usd else 1),fee*(fx if usd else 1),0,signal)
+        gross_krw=gross*(fx if usd else 1);fee_krw=fee*(fx if usd else 1)
+        log(t,s,'매도',qty,gross_krw,fee_krw,0,signal,signal_id,order_id)
+        record_ledger('sell',t,acct_id(s),symbol=s,currency=series[s]['currency'],units_delta=-qty,
+                      cash_krw=a['KRW']-krw_before,cash_usd=a['USD']-usd_before,
+                      price=prices[s],fx_val=fx,fee_krw=fee_krw,fx_fee_krw=0.0,
+                      signal_id=signal_id,order_id=order_id,reason='매도 체결')
     def timing_signal(s,t):
         average=sum(hist[s])/window
         if prices[s]>average and units[s]<1e-12:
-            a=account(s);orders[s]=('buy',a['KRW']+a['USD']*fx,t)
-            signals.append(dict(symbol=s,timestamp=t,action='매수',sma=average,observedPrice=prices[s]))
+            a=account(s);sid=next_sig();oid=next_ord()
+            orders[s]=('buy',a['KRW']+a['USD']*fx,t,sid,oid)
+            signals.append(dict(symbol=s,timestamp=t,signalId=sid,orderId=oid,action='매수',sma=average,observedPrice=prices[s]))
         elif prices[s]<average and units[s]>1e-12:
-            orders[s]=('sell',units[s],t)
-            signals.append(dict(symbol=s,timestamp=t,action='매도',sma=average,observedPrice=prices[s]))
-    def schedule_buys(t):
+            sid=next_sig();oid=next_ord()
+            orders[s]=('sell',units[s],t,sid,oid)
+            signals.append(dict(symbol=s,timestamp=t,signalId=sid,orderId=oid,action='매도',sma=average,observedPrice=prices[s]))
+    def schedule_buys(t,sig_id=None):
         nonlocal target
         deficits={s:max(0,target[s]-value(s)) for s in symbols}
         gap=sum(deficits.values());available=max(0,cash_value()-reserved)
+        sig_time=policy_signal if policy_signal is not None else t
+        eff_sig_id=sig_id or policy_signal_id
         for s,amount in deficits.items():
-            if amount>.01:orders[s]=('buy',amount*min(1,available/gap),t)
+            if amount>.01:
+                orders[s]=('buy',amount*min(1,available/gap),sig_time,eff_sig_id,next_ord())
         target=None
     for t in sorted(events):
         day=False
@@ -232,13 +277,14 @@ def simulate(candidate, series, fx_bars, start, end, capital, fee_kr=0, fee_us=0
             elif kind=='price':
                 prices[s]=p;hist[s].append(p)
                 if s in orders and t>orders[s][2]:
-                    action,amount,signal=orders.pop(s)
+                    action,amount,signal,sid,oid=orders.pop(s)
                     if action=='buy':
                         # Leave other pending allocations available even when FX moves.
                         locked=sum(x[1] for x in orders.values() if x[0]=='buy') if family!='timing' else 0
-                        buy(s,min(amount,max(0,cash_value()-reserved-locked)),t,signal)
-                    else:sell(s,amount,t,signal)
-                if family=='timing' and s not in orders and bisect_right(times[s],t)<len(times[s]):timing_signal(s,t)
+                        buy(s,min(amount,max(0,cash_value()-reserved-locked)),t,signal,sid,oid)
+                    else:sell(s,amount,t,signal,sid,oid)
+                # No future look-ahead: submit timing signal whenever t < t1 without checking future bars
+                if family=='timing' and s not in orders and t<t1:timing_signal(s,t)
             else:day=True
         if target is not None and not any(x[0]=='sell' for x in orders.values()):schedule_buys(t)
         if day:
@@ -247,73 +293,98 @@ def simulate(candidate, series, fx_bars, start, end, capital, fee_kr=0, fee_us=0
             if flow:
                 cash['pool']['KRW'] += flow
                 contributed += flow
+                record_ledger('deposit',t,'pool',symbol=None,currency='KRW',cash_krw=flow,fx_val=fx,reason='추가 납입')
             v=total()
             points.append(dict(date=datetime.fromtimestamp(t,timezone.utc).date().isoformat(),value=v,cash=cash_value(),
                                reserved=reserved,contributed=contributed,flow=flow,
                                cashKRW=sum(a['KRW'] for a in cash.values()),cashUSD=sum(a['USD'] for a in cash.values()),fx=fx,
-                               weights={s:value(s)/v*100 for s in symbols}))
+                               weights={s:value(s)/v*100 for s in symbols},
+                               units={s:units[s] for s in symbols}))
             if t==t1:continue
             if plan is not None:
                 if row:
                     reserved = max(0, reserved-row['initialPurchase'])
                     budget = row['initialPurchase'] + flow
-                    for s in symbols:
-                        if budget:
+                    if budget:
+                        sid=next_sig()
+                        for s in symbols:
                             old = orders.get(s)
                             amount = old[1] if old and old[0] == 'buy' else 0
                             if old and old[0] == 'sell':
                                 raise AssertionError('Scheduled purchase overlaps a pending sale')
-                            orders[s] = ('buy', amount+budget*weights[s], t)
+                            orders[s] = ('buy', amount+budget*weights[s], t, old[3] if old else sid, old[4] if old else next_ord())
                 decision_date = datetime.fromtimestamp(t,timezone.utc).date()
                 if family == 'quarterly' and t > t0 and decision_date.day == 1 and decision_date.month in (1,4,7,10):
                     deferred_rebalance = True
                 if deferred_rebalance and not orders and target is None:
-                    upcoming = [next((x for x in times[s] if x>t),None) for s in symbols]
-                    if all(upcoming) and all(any(x>max(upcoming) for x in times[s]) for s in symbols):
-                        target = {s:(v-reserved)*weights[s] for s in symbols}
-                        rebalances += 1
-                        for s in symbols:
-                            excess = value(s)-target[s]
-                            if excess>.01:
-                                orders[s] = ('sell',excess/(prices[s]*(fx if series[s]['currency']=='USD' else 1)),t)
-                        if not orders:schedule_buys(t)
+                    # No future look-ahead: accept quarterly rebalance order without peeking at future bars
+                    sid=next_sig(); policy_signal=t; policy_signal_id=sid
+                    target = {s:(v-reserved)*weights[s] for s in symbols}
+                    rebalances += 1
+                    signals.append(dict(timestamp=t,signalId=sid,action='분기 리밸런싱',weights=dict(weights)))
+                    for s in symbols:
+                        excess = value(s)-target[s]
+                        if excess>.01:
+                            orders[s] = ('sell',excess/(prices[s]*(fx if series[s]['currency']=='USD' else 1)),t,sid,next_ord())
+                    if not orders:schedule_buys(t,sid)
                     deferred_rebalance = False
             elif dynamic:
                 decision_date=datetime.fromtimestamp(t,timezone.utc).date()
                 due = t in decisions if family=='decisions' else (t==t0 or decision_date.day==1)
                 if due and (orders or target is not None) and family=='decisions':
-                    signals.append(dict(timestamp=t,action='조정 생략: 이전 주문 진행 중',weights=decisions[t]))
+                    signals.append(dict(timestamp=t,signalId=next_sig(),action='조정 생략: 이전 주문 진행 중',weights={} if policy else decisions[t]))
                 if due and not orders and target is None:
+                    # No future look-ahead: evaluate signal & submit orders without inspecting future bars
                     desired,evidence=(decisions[t],{}) if family=='decisions' else rule_weights(family,{s:list(hist[s]) for s in symbols},weights)
-                    upcoming=[next((x for x in times[s] if x>t),None) for s in symbols]
-                    if not all(upcoming):
-                        signals.append(dict(timestamp=t,action='조정 생략: 남은 거래일 부족',weights=desired,**evidence));continue
+                    sid=next_sig()
+                    if policy is not None:
+                        policy_signal=t; policy_signal_id=sid
+                        desired,evidence=policy(t,points[-1],trades)
+                        if desired is None:
+                            signals.append(dict(timestamp=t,signalId=sid,action='무거래',**evidence))
+                            continue
+                        if (set(desired)!=set(symbols) or any(not math.isfinite(x) or x<0 for x in desired.values())
+                                or sum(desired.values())>1+1e-8):
+                            raise InputError('계좌의 목표 비중이 올바르지 않습니다.')
+                    else:
+                        policy_signal=t; policy_signal_id=sid
                     sells={s:max(0,value(s)-v*desired[s]) for s in symbols}
-                    needs_buy=any(v*desired[s]-value(s)>.01 for s in symbols)
-                    if any(x>.01 for x in sells.values()) and needs_buy and not all(any(x>max(upcoming) for x in times[s]) for s in symbols):
-                        signals.append(dict(timestamp=t,action='조정 생략: 매도 후 매수일 부족',weights=desired,**evidence));continue
-                    signals.append(dict(timestamp=t,action='목표 비중 설정',weights=desired,**evidence))
+                    signals.append(dict(timestamp=t,signalId=sid,action='목표 비중 설정',weights=desired,**evidence))
                     target={s:v*desired[s] for s in symbols}
                     if t!=t0:rebalances+=1
                     for s,excess in sells.items():
-                        if excess>.01:orders[s]=('sell',excess/(prices[s]*(fx if series[s]['currency']=='USD' else 1)),t)
-                    if not orders:schedule_buys(t)
+                        if excess>.01:orders[s]=('sell',excess/(prices[s]*(fx if series[s]['currency']=='USD' else 1)),t,sid,next_ord())
+                    if not orders:schedule_buys(t,sid)
             elif t==t0:
+                sid=next_sig()
                 for s in symbols:
                     if family=='timing':timing_signal(s,t)
-                    else:orders[s]=('buy',capital*weights[s],t)
+                    else:orders[s]=('buy',capital*weights[s],t,sid,next_ord())
             elif family=='band' and not orders and target is None and any(abs(value(s)/v-weights[s])>band+1e-12 for s in symbols):
-                upcoming=[next((x for x in times[s] if x>t),None) for s in symbols]
-                if all(upcoming) and all(any(x>max(upcoming) for x in times[s]) for s in symbols):
-                    target={s:v*weights[s] for s in symbols};rebalances+=1
-                    for s in symbols:
-                        excess=value(s)-target[s]
-                        if excess>.01:orders[s]=('sell',excess/(prices[s]*(fx if series[s]['currency']=='USD' else 1)),t)
-                    if not orders:schedule_buys(t)
+                # No future look-ahead: submit band rebalance orders without checking future bars
+                sid=next_sig(); policy_signal=t; policy_signal_id=sid
+                target={s:v*weights[s] for s in symbols};rebalances+=1
+                signals.append(dict(timestamp=t,signalId=sid,action='밴드 리밸런싱',weights=dict(weights)))
+                for s in symbols:
+                    excess=value(s)-target[s]
+                    if excess>.01:orders[s]=('sell',excess/(prices[s]*(fx if series[s]['currency']=='USD' else 1)),t,sid,next_ord())
+                if not orders:schedule_buys(t,sid)
         if any(min(a.values()) < -1e-5 for a in cash.values()) or cash_value()+.01 < reserved:
             raise AssertionError('Cash accounting invariant violated')
+    # Expire any remaining unfilled orders / pending buy targets at end of evaluation period
+    expired_orders=[]
+    for s,(action,amount,signal,sid,oid) in list(orders.items()):
+        record_ledger('expired',t1,acct_id(s),symbol=s,currency=series[s]['currency'],
+                      fx_val=fx,signal_id=sid,order_id=oid,
+                      reason=f'기간 종료로 미체결 만료 ({action})')
+        expired_orders.append(dict(timestamp=t1,date=iso_utc(t1),signalId=sid,orderId=oid,symbol=s,action=action,reason='기간 종료 시 체결 가능한 후속 종가 없음'))
+    if target is not None:
+        record_ledger('expired',t1,'pool',symbol=None,currency='KRW',
+                      fx_val=fx,signal_id=policy_signal_id,order_id=None,
+                      reason='매도 후 기간 종료로 매수 단계 미체결 만료')
+        expired_orders.append(dict(timestamp=t1,date=iso_utc(t1),signalId=policy_signal_id,orderId=None,symbol=None,action='buy_after_sell',reason='매도 체결 전 또는 후속 매수일 없이 기간 종료'))
     m=metrics(points,capital,trades,rebalances,risk_free)
-    result = dict(metrics=m,points=points,trades=trades,signals=signals,monthly=monthly_returns(points),
+    result = dict(metrics=m,points=points,trades=trades,signals=signals,ledger=ledger,expiredOrders=expired_orders,monthly=monthly_returns(points),
                   holdings=[dict(symbol=s,name=series[s]['name'],currency=series[s]['currency'],units=units[s],
                                  value=value(s),weight=value(s)/m['final']*100) for s in symbols],
                   engine=dict(name='Finvestige',version=ENGINE_VERSION,baseCurrency='KRW',

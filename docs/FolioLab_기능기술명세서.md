@@ -1,12 +1,10 @@
-현재 동작(1.15): 필수자금 확인 체크와 해당 응답에 따른 분석 차단을 제거했다. 이전 버전의 관련 설명은 당시 기록이다.
-
 # Finvestige 기능·기술 명세서
 
 > v2.1 실제 데이터 전용 버전의 현재 동작과 후속 보완 항목
 
 | 항목 | 내용 |
 | --- | --- |
-| 문서 버전·최종 수정일 | 1.28 / 2026-12-11 |
+| 문서 버전·최종 수정일 | 1.69 / 2026-12-14 |
 | 기준 소스 | 현재 작업 폴더 `folio-lab` |
 | 주 실행 화면 | `/` 랜딩 → 투자전략·백테스트·종목 분석 |
 | 기존 분석 화면 | `/research` 전략 연구실 · `/backtest` 수동 A/B 비교 |
@@ -14,6 +12,351 @@
 | 관련 문서 | `FolioLab_기획서.md`, `FolioLab_PRD.md` |
 
 이 문서는 현재 코드의 동작을 기술한다. ‘보완 필요’로 표시한 항목은 아직 구현·검증이 끝나지 않았다. 문서의 JSON 예시는 요청 형식 설명이며 실제 시장 데이터로 계산한 결과가 아니다.
+
+## AI 투자 실험실 결과 가독성 개선 (1.69 · 2026-12-14)
+
+- `static/experiment.js`, `static/experiment-results.js`, `static/experiment.css`: `buildMaps()`/`labelFor()`/`cleanRationale()`/`renderBullets()`/`classifyEvidence()`/`renderCiteBadges()`를 추가해 판단 근거의 내부 대괄호 태그(`[price:AAPL]`, `[해시:0]`) 제거, 종목 코드 → 기업명 치환·조사 보정, 해시 `evidenceIds` → 한국어 출처 배지(`주가`/`재무·공시`/`뉴스`) 변환을 적용했다. 모델 간 판단 차이에 `전체 / 방향 차이만` 필터·이전/다음 이동·4칸 요약 바·비중 칩·불릿 근거 카드를, 상세 기록에 비중 요약·매수/매도 배지·비중 조정 표·출처 목록 우선 표시를, `experiment-results.js` `explain()`에 2문장 이상 불릿 리스트 분리를 적용했다.
+- `static/experiment-results.js`, `static/experiment.css`: `buildStrategyChartData()` 및 `renderStrategyVisuals()`를 추가해 `AI 조건별 성과` 탭(`#erp-1`) 진입 시 ECharts 차트 3종(순위 비교 가로 막대그래프, `|MDD|` 대비 누적수익률 산점도, `모델·입력 길이 × 데이터` 히트맵)을 지연 렌더링하고 `누적수익률 / MDD / 샤프지수` 전환 및 `기준 전략 함께 표시` 토글을 지원한다.
+- `tests/test_experiment_display.js`, `tests/test_experiment_results.js` 회귀 테스트 추가 포함 Python 263개·JavaScript 47개 테스트, `build_standalone.py`, `git diff --check` 통과.
+
+## 내 투자 전략 vs AI 가독성 개선 · 최근 저장 기록 표시 안정화 (1.68 · 2026-12-13)
+
+- `static/service.js`, `recommendations.py`, `static/strategy_hub.js`, `static/portfolio.js`, `static/stock.js`, `static/experiment.js`: `initRecentRuns()`가 `window.FolioAccount?.ready` 준비 전 조기 종료하던 레이스 컨디션을 `refreshRecentRuns()` 재시도(최대 5초)·`window.load`·`A.onChange` 구독·경로 슬래시 정규화·요청 시퀀스 토큰으로 해결하고, 4개 페이지의 작업 완료(`job.status === 'done'`) 직후 `window.FinUX?.refreshRecentRuns?.()`를 호출해 드롭다운을 중복 없이 갱신한다. `recommendations.saved()` 목록 반환에 최상위 `kind`를 추가하고 상한을 100건으로 확대했다.
+- `static/strategy_charts.js`, `static/strategy_hub.css`, `static/strategy_hub.js`, `weekly_hub.py`: `buildNameMap()`/`labelFor()`/`shortName()`/`cleanProse()`/`renderBulletsHtml()`/`METRIC_KEY_LABELS`를 추가해 상단 메타 바·접힘 요약·매매 기록·자산 배분·AI 매매 판단·AI 종합 해설 전반에서 영문 내부 키 괄호·대괄호 태그 제거, 종목 코드 → 기업명 치환·한국어 조사 보정, 불릿 리스트 분리, 한국어 지표명 배지, 시장 데이터 칩·비중 태그·판단 근거 강조 카드를 적용했다. 날짜별 AI 판단 비교에는 `dayMeta` 기반 `전체 / 매수·매도만 / 매수 / 매도` 필터, 드롭다운 매매 상태 라벨, `◀ 이전 / 다음 ▶` 이동, `AI 매매 체결일` 바로가기 칩을 추가했다. `weekly_hub.py`는 캐시 호환을 위해 `TRADE_TASK`를 유지하고 `REPORT_TASK` 프롬프트만 보강했다.
+- `tests/test_service.js`, `tests/test_strategy_display.js` 회귀 테스트 추가 포함 Python 263개·JavaScript 43개 테스트, `build_standalone.py`, `git diff --check` 통과.
+
+## AI 포트폴리오 진단 · AI 종목 분석 가독성 고도화 (1.67 · 2026-12-13)
+
+- `portfolio_agents.py`, `static/portfolio.js`, `static/portfolio.css`, `static/portfolio.html`: 예시 포트폴리오 3종을 3·5·7종목으로 확장하고, `clean_text()`/`clean_advice()` 및 프론트엔드 `cleanText()`/`humanizeMetrics()`/`fixParticle()`/`renderBulletsHtml()`로 내부 대괄호 태그 제거, 종목 코드 → 기업명 치환·조사 보정, 소수 비율 → 백분율(%) 변환, 문장 불릿 분리 및 카드 구조화를 구현했다.
+- `stock_analysis.py`, `static/stock.js`, `static/stock.css`: 프롬프트에 백분율(%)·합쇼체·본문 대괄호 태그 금지 지침을 추가하고, 프론트엔드 `cleanProse()`/`renderBullets()`/`fmtPrice()`/`fmtBigMoney()`/`evLabel()`로 기존 저장 결과까지 가독성을 개선했다. `상충 의견 / 추가 확인 사항` 2단 카드, `참고 뉴스` 섹션 분리, `FinUX.collapseForm()` 자동 접기, `결과 다운로드`를 추가했다.
+- `tests/test_portfolio_view.js`, `tests/test_portfolio_diagnosis.py` 회귀 테스트 포함 Python 263개·JavaScript 41개 테스트, `build_standalone.py`, `git diff --check` 통과.
+
+## AI 종목 분석 시각화와 지표 설명 (1.66 · 2026-12-13)
+
+- 종목별로 수정종가, 수익률, 최대 낙폭, 변동성을 먼저 보여준다. 종합 의견은 원형 그래프, 분야별 의견은 막대와 판단 근거로 표시한다. 종합 점수를 산출할 수 없으면 사유와 함께 ‘—’를 표시한다.
+- 주가와 이동평균, RSI, MACD, 낙폭 차트를 전환하고 표시 기간을 바꿔 추세를 살펴볼 수 있다. 시장 베타에는 비교 대상과 관측 수를 자료가 있는 경우 함께 표시한다.
+- MACD, 시장 베타, ROE 등 지표 이름과 분석 문장 속 주요 용어에 마우스를 올리거나 키보드로 초점을 이동하거나 터치하면 뜻과 해석 방법이 나온다. Esc로 닫을 수 있다.
+- 기존 분석 기록과 가격 자료를 사용한다. 차트와 설명을 볼 때 AI 호출이나 토큰 비용이 추가되지 않는다.
+- stock-insights.js가 수정종가로 20·60일 이동평균, 14일 RSI, MACD(12·26·9), 고점 대비 낙폭을 계산한다. stock.js가 ECharts SVG로 표시한다. 저장 기록 12건으로 기존 계산값과 대조했고 신규 유료 분석은 실행하지 않았다.
+
+## 내 투자 전략 vs AI와 AI 투자 실험실 역할 분리 (1.65 · 2026-12-13)
+
+- ‘내 투자 전략 vs AI’(/strategy-hub)에서는 사용자의 규칙, 매수 후 보유, 이동평균, RSI 및 AI의 주간 매매를 비교한다. 신규 자율 투자는 한 모델만 선택하며 기본값은 GPT-5.4 mini다. 매주 시장 지표와 계좌의 현금·보유 비중을 반영한다. 검산 가능한 내 전략과 단일 AI의 누적수익률 및 격차(%p)를 함께 표시한다. 규칙만 비교 기능은 유지한다.
+- ‘AI 투자 실험실’(/experiment-lab)에서는 모델, 뉴스·재무정보, 입력 길이를 바꿔 목표 비중·성과·비용을 비교한다. 주간 비교와 달리 현재 보유 계좌를 판단 입력에 포함하지 않는다. 모델 비교 화면은 mini와 nano를 기본 선택하고 두 모델 이상을 요구한다. 단일 모델로 정보나 길이를 비교할 수 있다.
+- 실험 요약은 같은 모델·자료 종류·입력 길이의 비교 가능한 실행을 묶어 평균 수익률과 추정 API 비용을 나란히 보여준다. 수익률 격차는 조건별 평균의 최댓값과 최솟값 차이다. 기존 알고리즘은 필요할 때 열어 보는 기준선으로 제공한다.
+- 이전 다중 모델 결과와 중단한 작업의 설정은 유지한다. 기존 결과에서 새 비교를 시작하면 첫 모델만 선택한다. 홈, 공통 메뉴, 마이페이지의 표시명을 통일하고 URL과 저장 식별자는 유지한다. 이전 버전 기록에는 당시 화면 이름을 보존한다.
+- Python 262개, JavaScript 35개 통과. 격리 브라우저에서 주간 단일 선택, 실험실 기본 복수 선택, 저장한 실험의 수익률·비용 요약 및 6개 탭을 확인했다. 신규 유료 호출과 실시간 외부 시세 수집은 하지 않았다.
+- weekly_hub.trade_models는 신규 비교와 시세 확인에서 길이 1인 목록을 받는다. 다중 모델 예외는 계정별로 불러온 기존 작업 재개에만 적용하고, 요청 본문의 saved 값은 사용하지 않는다.
+
+## AI 성능 실험실 결과 시각화 (1.64 · 2026-12-13)
+
+- 종합 결과 첫 문장에서 AI 실행별 누적수익률의 산술평균과 매수 후 보유 수익률의 차이를 %p로 제시한다. 요약 카드에는 두 수익률, AI 실행별 최대 낙폭의 평균, 기준 수익률을 초과한 실행 수를 표시한다. 선택한 차트 선과 무관하게 전체 비교 가능 기록을 집계한다.
+- 성과 그래프는 누적수익률·고점 대비 낙폭·원화 평가금액을 전환한다. AI 조건을 최대 세 가지 선택하고 범례로 개별 경로와 기준 전략을 표시한다. 원본 표, 검증 세부 내역, 판단 근거는 펼쳐서 확인한다.
+- 전략별 수익률과 정보 추가 전후 차이는 0을 중심으로 막대를 그린다. 매수 후 보유의 월별 국면과 국면별 성과는 색과 수치를 함께 표시한다. 추정 비용, 평균 현금 비중, 실제 체결 건수는 막대 길이와 숫자로 비교한다. 실행 방식과 AI 요청 횟수는 그대로 유지한다.
+- 저장 기록을 사용한 격리 브라우저에서 1280px·390px 화면의 6개 탭 및 데스크톱 평가금액 전환을 확인했다. Python 261개, JavaScript 34개 검사를 통과했다. 신규 외부 시세와 유료 AI는 호출하지 않았다.
+- static/experiment-results.js의 eligible을 요약과 추이 차트에 공통 적용한다. 구버전 참고 자료는 경고와 함께 표시하고 초과 건수 집계에서 제외한다. static/experiment.js는 로컬 ECharts SVG 렌더러와 ResizeObserver를 사용하고 재표시 전에 이전 그래프와 관찰자를 해제한다.
+
+## 사용자 편의성 7종 개선 (1.63 · 2026-12-13)
+
+- `recommendations.py`, `server.py`: `saved()` 목록 항목에 `status`, `symbols`, `strategyCount` 메타데이터를 추가하고(최대 50건), 소유권·CSRF·Origin 검사가 적용된 `POST /api/research/delete`(`delete_saved()`) 엔드포인트를 추가했다(`experiment_snapshots` 동반 정리 포함).
+- `static/candidate-picker.js`, `static/investment.css`: 모달 내 선택 종목 칩 바(`.candidate-dialog-selected`), 기선택 종목 토글 해제(`✓ 해제`), 배경 클릭 닫기를 추가했다.
+- `static/service.js`, `static/service.css`: `FinUX.formatKRW`/`refreshHints`(금액 입력 한글 단위 힌트), 투자 기간 빠른 선택 바(`.fin-period-bar`), `FinUX.collapseForm`/`expandForm`(결과 시 폼 자동 접기 요약 바), 4개 주요 페이지 상단 최근 저장 기록 드롭다운(`.fin-recent-select`)을 구현했다.
+- `static/strategy_hub.html`, `static/weekly.js`, `static/strategy_hub.js`, `static/strategy_hub.css`, `static/portfolio.js`, `static/account.js`, `static/home.css`: 예시 전략 3버튼을 `#hub-preset-menu` 단일 드롭다운 메뉴로 통합하고, 최초 매수 비중 합계 실시간 표시(`#w-weight-sum`)·균등 배분(`#w-equal-weights`), 빠른 문장 예시 칩(`[data-w-snippet]`), 결과 시 폼 접기/펼치기, 마이페이지 유형별 필터 탭·종목 요약·개별 삭제를 연결했다.
+- Python 261개, JavaScript 32개 테스트, `build_standalone.py`, `git diff --check`, 격리 브라우저 검증(콘솔 오류 0건) 통과.
+
+## 내 투자 방법 2탭 분리 (1.62 · 2026-12-13)
+
+- `static/strategy_hub.html`, `static/weekly.js`, `static/strategy_hub.css`: ‘내 투자 방법’ 섹션에 `#w-tab-ai`(AI로 전략 작성)·`#w-tab-manual`(직접 전략 설정) 탭과 `#w-ai-box`·`#w-manual-box`·`#w-rules-wrap` 래퍼를 도입했다.
+- `syncMethodView()` / `setMode()`: `ai` 모드에서는 초기 및 문장 수정 직후(`aiGenerated === false`) `#w-rules-wrap`을 숨겨 자연어 입력창만 표시하고, `/api/hub/interpret` 성공 또는 텍스트 포함 예시·저장 복원 시 `aiGenerated = true`로 전환해 상세 규칙을 펼친다. `manual` 모드에서는 선택 종목이 있으면 즉시 상세 규칙을 펼치고 `text: ''`로 전송해 AI 해석 없이 실행한다.
+- `tests/test_strategy_display.js`에 2탭 상태 전환 및 규칙 노출 회귀 테스트를 추가해 Python 260개·JavaScript 31개 테스트 및 `build_standalone.py` 통과.
+
+## 투자 전략 비교 간소화 (1.61 · 2026-12-13)
+
+- 홈과 투자 전략 비교에서 포트폴리오 전략 비교 진입점과 입력 화면을 제거했다. 기존 링크도 주간 비교를 열고 과거 비교 기록은 조회할 수 있다. AI 포트폴리오 진단은 유지한다.
+- 종목별 규칙과 주간 매매 기준 확인 체크박스를 없앴다. 유효한 규칙은 바로 비교할 수 있다. 문장을 수정한 뒤에는 규칙을 다시 만들거나 직접 설정한다. 잘못된 비중과 규칙은 계속 검사한다.
+- 2025년 한 해, 초기 1,000만 원으로 삼성전자·애플 하락 매수, 삼성전자·SK하이닉스 4주 간격 분할매수, SPY·QQQ 60일 이동평균 추세 매매 중 하나를 선택한다. 예시는 종목과 규칙만 채우며 실제 시세로 계산한다. 예시 선택과 ‘규칙만 비교’는 AI를 호출하지 않는다.
+- 세 예시 모두 확인 필드 없이 서버 입력 검사를 통과했다. Python 260개, JavaScript 30개 테스트 통과. 실제 외부 시세 수집과 유료 AI 실행, 브라우저 시연은 이번 검사에서 제외했다.
+- static/strategy_hub.js에서 주간 설정을 복원하고 static/weekly.js가 비교 요청을 보낸다. weekly_hub.validate는 confirmed 필드를 요구하지 않으며 규칙 검증과 재개 시 retry 검사는 유지한다.
+
+## AI 성능 실험실 결과 탭 (1.60 · 2026-12-13)
+
+- 한 실험의 저장 결과를 종합 결과, 전략 성과 비교, 시장 국면 분석, 정보 기여도 분석, 비용 효율성 분석, 의사결정 분석으로 나눈다. 탭 전환과 환율 변경에 서버 요청이나 AI 호출이 없다. 실행 조건과 기존 반복 설정은 유지하고 자동 반복·다중 기간 기능을 추가하지 않는다.
+- 매수 후 보유·동일 비중 조정·SMA 60과 AI를 비교한다. 선택 종목의 매수 후 보유 월수익률이 +2% 이상이면 상승, −2% 이하면 하락, 그 사이는 횡보로 분류한다. 부분 월을 포함해 국면별 월수익률의 산술평균을 표시한다.
+- 같은 모델·입력 길이·회차에서 정보 조합별 수익률과 MDD 차이를 %p로 표시한다. 인과 효과를 단정하지 않는다. 판단 일관성은 연속 판단 간 목표 비중 전체가 같은 비율이다.
+- 저장된 토큰과 모델별 참고 단가로 비용을 추정한다. 환율 기본값은 1,500원/USD이며 화면에서 바꿀 수 있다. 동일 입력 해시·일자·조건의 모델끼리 추가 비용을 양의 수익률 차이로 나눠 손익분기 투자금을 계산한다. 사용량이나 대응 조건이 없으면 값을 추정하지 않는다.
+- 검증 실패는 비교에서 제외한다. 원장 없는 unified-1.1 검증 불가 기록은 참고용으로 표시하고 순위에서 제외한다. 저장 원본은 수정하지 않는다. Python 260개와 JavaScript 30개 테스트 및 기존 기록 3건의 화면 계산을 확인했다. 실제 브라우저 검수는 남았다.
+- static/experiment-results.js가 응답의 cells, baselines, validation을 읽는다. 입력·캐시 입력·출력의 백만 토큰당 USD 단가는 GPT-5.4 2.5/0.25/15, mini 0.75/0.075/4.5, nano 0.2/0.02/1.25다. 입력에서 캐시 분량을 차감하고 캐시 요율을 적용한다.
+
+## AI 포트폴리오 진단의 전문 분석 직접 실행 (1.59 · 2026-12-13)
+
+- AI 진단을 선택하고 평가 가능한 보유 종목이 있으면 기업·정량·거시경제·위험 분석을 GPT-5.4-mini에 각각 병렬 요청한다. Finvestige가 TradingAgents의 역할 구성을 참고해 OpenAI API를 직접 호출한다. 이전 CLI 진단은 기존 실행 상태로 열람한다.
+- 서버가 평가액과 위험 지표를 계산하고 각 영역에 필요한 자료만 전달한다. 거시경제 분석은 제공된 뉴스·환율·통화 및 산업 노출을 기준으로 조건부 영향을 설명한다. 별도 실시간 금리·경기 지표는 수집하지 않는다. 시세 누락 시 목표 비중을 제시하지 않는다.
+- GPT-5.4는 성공한 의견을 종합하고 일치점·차이점, 종목별 평가, 유지·신규 자금·재조정 시나리오를 작성한다. 전문 분석이 모두 실패하면 종합 호출을 생략한다. AI를 끈 경우에도 호출하지 않는다.
+- 일부 실패 시 해당 계정의 원래 자료로 실패한 영역만 수동 재시도한다. 새 의견을 얻거나 종합 분석이 실패했을 때만 종합 분석을 다시 요청한다. 재시도 결과는 같은 저장 ID에 반영하고, 재열람에는 AI를 호출하지 않는다.
+- 최초 진단은 최대 5회, 입력과 출력을 합해 25,000토큰 이내를 목표로 한다. 출력 제한은 전문 분석당 1,050, 종합 분석 3,800토큰이다. 입력 길이는 로컬에서 추산하므로 실제 사용량을 보장하지 않으며 수동 재시도는 별도다.
+- Python 260개와 JavaScript 25개 테스트 통과. 격리 HTTP 서버에서 모의 응답으로 3개 완료 후 실패 영역과 종합만 재실행하고 4개 완료 및 재조회 일치를 확인했다. 새 구조의 유료 AI 호출·실시간 외부 시세·실제 브라우저 검증은 진행하지 않았다.
+
+`portfolio_agents.py`의 `direct-1` 엔진을 `portfolio_diagnosis.py`의 `portfolio-2.0`에서 사용한다. `GET /api/portfolio/status`는 API 키 설정 상태만 검사한다. `POST /api/recommend`에 `kind=portfolio`와 `retryId`를 전달하면 서버가 계정별 원본을 읽는다. 기존 응답 필드 `tradingAgents`를 유지하며 `engine`, `agents`, `synthesis`, `retryRoles`, `usage`로 실행 및 누적 사용량을 확인한다. 재시도용 입력은 작업 응답과 저장 결과 조회에서 제외한다.
+
+## 백테스트 검증 오류 보완 (1.58 · 2026-12-13)
+
+- AI 후보 선택을 끈 비교도 실행·저장·재조회할 수 있다. 검증기 `val-1.1`은 주문별 체결과 원장을 일대일로 대조하고 수량, 금액, 잔액, 매매·환전 수수료와 요율을 확인한다.
+- 신호와 체결은 시작일 UTC 0시부터 종료일 다음 날 UTC 0시 직전까지만 허용한다. 마지막 평가점은 종료일 다음 날 0시다. 일별 날짜·누적 지수·낙폭과 월별 수익률을 다시 계산해 대조한다.
+- 검증 실패 또는 검증 불가 전략은 순위와 AI 종합 해설에서 제외한다. 공통 원본에 문제가 있으면 해당 자료를 사용한 전략 전체에 적용한다. 검증 가능한 전략이 없으면 해설 호출을 생략한다. 기존 기록은 열람할 수 있으나 제외 전략이 섞였을 가능성이 있는 저장 해설은 숨긴다.
+- 주간 비교와 AI 성능 실험실은 저장된 해시와 시세·환율이 다르면 재개 전에 중단한다. 이전 기록의 원본을 덮어쓰지 않는다.
+- Python 254개와 JavaScript 24개 테스트 통과. 임시 DB에서 AI 비활성 전략 3개의 실행·재조회와 순위 일치를 확인했다. 이번 점검은 외부 시세 제공처, 유료 AI, 실사용 브라우저를 대상으로 하지 않았다.
+
+## 백테스트 계산 정확성·신뢰성 검증 강화 구현 (1.57 · 2026-12-13)
+
+- **엔진 변경 (`backtest_engine.py`, `ENGINE_VERSION = "unified-1.2"`)**: `timing`, `quarterly`, `dynamic`, `band` 경로에서 미래 거래일 배열(`times[s]`) 존재 여부를 사전 조회하던 로직 4곳을 제거하고, 기간 종료 미체결 주문은 `expiredOrders` 및 원장 `kind='expired'`로 분리했다. 모든 입금·매수·매도·만료 이벤트를 `ledger`(`sequence`, `eventId`, `signalId`, `orderId`, `accountId`, `cashDeltaKRW`, `cashDeltaUSD`, `unitsDelta`, `feeKRW`, `fxFeeKRW`)에 기록하고 `points`에 종목별 보유 수량(`units`)을 저장한다.
+- **독립 검산 패키지 (`validation/`, `VALIDATOR_VERSION = "val-1.0"`)**:
+  - `validation/inputs.py`: 정규화 JSON SHA-256 해시(`canonical_hash`, `series_fingerprint`), 시세·환율 품질 검사(`inspect_series_quality`: 중복 시각·0 이하/비유한 가격·8일 초과 공백·5~8일 경고·±30% 이상치·환율 누락·이종 시장 휴장 시차), 동결 스냅샷 및 로컬 캐시 버전 대조(`load_run_inputs`, 버전/해시 불일치 시 `cache_mismatch` 반환).
+  - `validation/ledger.py`: `backtest_engine` 함수 미공유 독립 `Decimal` 원장 재생기(`verify_ledger`) — 이벤트/주문 중복, 음수 잔고·수량, 개별 매수/매도 현금 차분 vs `gross ± (fee+fxFee)` 항등식, 최종 잔고·수량·누적 납입·비용 합계, `signalAt < date` 및 원천 체결가 일치, 일별 100% 비중 합계 검증.
+  - `validation/metrics.py`: `points`와 `trades` 기반 독립 지표 재계산(`recompute_metrics`, `verify_metrics`) — 최종액·납입·손익·단순수익률·TWR·월별 복리 TWR 일치·CAGR(365일)·MDD·변동성·샤프·하방변동성·소르티노·수수료 반영 평균원가 승률 대조.
+  - `validation/checks.py`: `validate_run()` 및 `validate_experiment()` — 9개 항목(`data_integrity`, `lookahead_time`, `execution_timing`, `ledger_balance`, `cost_accuracy`, `metrics_accuracy`, `fairness_comparison`, `period_adequacy`, `ai_bias_limitation`), 5상태 판정 + 한계 안내(`pass`/`warning`/`fail`/`unverifiable`/`not_applicable`/`limitation`), 전략별 `blockedFromRanking` 및 `blockedStrategyIds` 산출.
+- **백엔드·프론트엔드 연결**: `strategy_hub.py`(스냅샷·`inputHash` 저장), `weekly_hub.py`(`inputHash` 저장 및 실패 전략 AI 해설 입력 차단), `strategy_analytics.py`(`validation` 첨부, 실패 전략 순위·하이라이트 제외, `priceSeriesMismatch` 시 불일치 캐시 가격선 차단), `server.py`(실험실 저장/완료 결과 `validate_experiment` 첨부), `static/strategy_charts.js`·`static/strategy_hub.css`(상단 3요약 바, `계산 검증` 탭, 클릭 상세, 전략별 표, 일별 회계 원장 CSV `buildDailyLedgerCsv`), `static/experiment.js`(실험 검증 요약).
+- **검증**: `tests/test_backtest_validation.py`(기준 시험 12종 `CASH-01`~`FAIL-01` + 로컬 DB 구버전 호환) 포함 Python **246개**, JavaScript **24개**, `build_standalone.py`, `git diff --check`, 격리 브라우저 E2E(정상/변조 실패 차단, 콘솔 오류 0건, 유료 AI 호출 0회) 통과.
+
+## 백테스트 검증 강화 설계 (1.56 · 2026-12-13)
+
+- [백테스트 계산 정확성·신뢰성 강화 설계서](BACKTEST_VALIDATION.md)에 기획, 기술 구조, 독립 검산식과 기준 시험 12개를 정리했다. 설계 단계이며 기존 계산과 화면은 유지한다.
+- 통합 엔진 16개·전략 분석 5개 시험이 통과했지만, 격리 실험에서 미래 시세 행 하나를 제거했을 때 전날 매도가 생략되는 사례를 재현했다. 사전 공지된 거래 일정과 사후 관측값을 분리하는 작업을 우선한다.
+- 체결과 현금 흐름을 독립적으로 재생하고, 계산·자료·비교 조건을 따로 판정한다. 원본 없는 과거 실행은 검증 불가로 표시하고, 필수 검사 실패 시 순위와 AI 성과 해설에서 제외할 계획이다.
+
+## 보고서 인쇄 기능 제거 및 차오르는 진행률 로딩바 전환 (1.55 · 2026-12-13)
+
+- `static/portfolio.js`, `static/portfolio.css`, `static/stock.js`, `static/stock.css`, `static/service.css`: `#pf-print`, `#stock-print`, `window.print()`, `beforeprint`/`afterprint` 리스너 및 `@media print` 블록을 제거했다.
+- `server.py`: `start_research()` 작업 상태(`JOBS[ident]`)에 작업 유형·단계·세부 횟수(`n/m`) 기반 단조 증가 `progress`(5~100%) 필드를 추가했다.
+- `static/service.js`, `static/service.css`, `static/strategy_hub.js`, `static/weekly.js`, `static/portfolio.js`, `static/stock.js`, `static/experiment.js`: `bar.removeAttribute('value')`를 제거해 불확정 로딩바를 없애고, 서버 `progress`·단계 기본값·완만한 보간 타이머로 `.fin-bar-fill`이 항상 0~100%로 차오르도록 개선했다. `tests/test_service.js`에 확정 진행률 및 4개 화면 인쇄 기능 부재 테스트를 추가해 Python 233개·JavaScript 24개 테스트 통과.
+
+## 공통 화면과 분석 안내 개선 (1.54 · 2026-12-13)
+
+- 10개 화면 템플릿에 공통 글꼴·색상·여백과 검색 가능한 금융 용어 도움말 18개를 적용했다. 설명을 줄이되 데이터 기간·외부 전송·분석 한계 안내는 유지했다.
+- 종목·실험실·전략 비교의 선 그래프에서 포인터, 터치 또는 방향키로 날짜별 값을 확인한다. 종료 평가에는 조회 종료일과 실제 평가 시각을 구분한다. 기존 대화형 차트의 툴팁은 유지한다.
+- 분석 중 서버 단계와 현재 처리 순번을 표시한다. 전체 건수를 모르는 단계는 진행 중으로 표시하며, 완료·오류 시 진행 막대를 제거한다. 연결 실패·세션 만료·가격 오류 등은 후속 조치를 안내한다.
+- 공통 파일은 static/service.js와 static/service.css다. 독립 실행용 HTML도 다시 생성했다. 계산 방식·저장 형식·AI 호출 횟수는 변경하지 않았다.
+- Python 233개, JavaScript 23개 통과. 격리 브라우저에서 390px 화면 10종의 가로 넘침, 저장된 종목·실험 결과, MDD 검색과 종료일 표시를 확인했다. 진행과 오류는 시험용 상태로 검증했다. 실제 Google 로그인과 신규 유료 분석은 실행하지 않았다.
+
+## AI 포트폴리오 진단 시각화 (1.53 · 2026-12-13)
+
+- 가장 큰 종목의 비중, 현금 비중과 AI가 우선 지적한 위험을 먼저 보여준다. 도넛 차트는 종목·통화·상장 시장·자산군·업종별로 전환하며 금액과 비중을 함께 표시한다.
+- 종목별 최근 1년 변동성·최대 낙폭은 비교 막대, 일별 수익률 상관계수는 색상과 숫자로 표시한다. 자료가 부족하면 해당 지표의 수치를 생략한다. 개선 시나리오에 유효한 목표가 있을 때 현재 비중과 AI 제안 비중의 차이를 퍼센트포인트로 표시한다.
+- 기존 저장 결과의 평가액과 정량 분석을 재사용한다. 가격·환율이 누락되면 평가 가능한 금액으로 한정하고 목표 비교를 숨긴다. 전문 분석 완료 수를 종합 의견과 구분한다. 기존 에이전트 생략 문제는 별도 과제다.
+- JavaScript 19개와 포트폴리오 Python 6개 통과. 기존 통합 시험 결과로 격리 브라우저에서 1280px 및 390px 화면을 점검했다. 신규 유료 호출과 실제 로그인은 검증 범위에서 제외했다.
+
+## 투자 전략 비교 결과 화면 고도화 (1.52 · 2026-12-13)
+
+- **신규 백엔드 모듈 (`strategy_analytics.py`)**:
+  - `enrich_hub_result(data_obj, owner_id)`: `server.py`의 `GET /api/research/saved/<id>` 및 `start_research()` 완료 시 `kind=='hub'` 응답에 읽기 전용으로 `analytics`와 `priceSeries`를 동적 첨부(DB 원본 미수정, 추가 AI 호출 0회).
+  - **지표 계산 규칙 (365일 달력일 연환산, `riskFree` 설정 반영)**:
+    - 하방 변동성: 일별 초과수익률 음수 부분의 제곱평균제곱근 × $\sqrt{365}$. 소르티노지수: `(일별 평균수익률 - 일별 무위험수익률) / 일별 하방편차 × √365` (하방편차 $\le 10^{-12}$ 또는 관측치 부족 시 `None`).
+    - 실현 거래 승률: 종목별 원화 기준 수량 가중 평균매입단가(매수 수수료·환전비용 포함) 대비 매도 순수입(매도 수수료 차감) 실현손익 > 0 비율(매도 0건 시 `None`). 신규/분할·추가 매수 및 부분/전량 매도 구분, 일별 스냅샷 기준 거래 전·후 비중 및 저장된 AI 판단 근거 매칭.
+    - 낙폭 상세(`compute_drawdown_analysis`): 고점일·저점일·회복일(미회복 구분)·하락 일수·회복 일수·최대 고점 미만 지속 일수·최대 연속 손실 일수.
+    - 월별 수익률(`compute_monthly_details`): TWR NAV 월말 기준 복리 연결, 첫/마지막 달 부분 기간(`isPartial`) 검출, 최고/최악 월·상승 월 비율·월간 변동성.
+    - 자산 배분·현금(`compute_cash_and_allocation`): 일별 `points`에 `cashKRWPct`, `cashUSDPct`, `cashPct` 보강 및 100% 합계 편차(`maxSumErrorPct`) 검증.
+    - 회전율: `(총 매매대금 ÷ 2) ÷ 기간 평균 평가액`.
+    - 순위(`compute_rankings_and_highlights`): 경쟁 순위(1, 1, 3)로 공동 순위 처리, `None` 제외(전액 현금 0-변동성 전략 샤프 제외).
+    - AI 비교(`compute_ai_comparison`): 모델별 행동 지표, 주차별 시장·보유·판단·체결·무거래 3상태(`hold`, `target_no_fill`, `failed_or_missing`), 모델 쌍별 일치율(유효 주차만 분모, `±0.5%p` 기준으로 HOLD와 매도 분리).
+  - `load_price_series(data_obj, owner_id)`: 주간 스냅샷(`lab.snapshot_load`) 우선, 미존재 시 로컬 SQLite `datasets` 캐시에서 수정종가 + SMA20/SMA60 로드(임의 OHLC 미생성; 실제 `open/high/low/close/volume` 존재 시에만 `hasOHLC`/`hasVolume` 활성화).
+- **차트 라이브러리 및 프론트엔드 (`static/strategy_charts.js`, `static/vendor/echarts.min.js`, `static/strategy_hub.*`, `static/weekly.js`)**:
+  - `package.json`에 `echarts@5.6.0` (Apache-2.0) 고정 설치, CSP(`script-src 'self'`) 준수를 위해 `static/vendor/echarts.min.js` 및 `static/vendor/ECHARTS-LICENSE.txt` 배치.
+  - `window.StrategyDashboard`가 7개 탭 지연 렌더링, `ResizeObserver` 반응형 리사이즈, `disposeCharts()` 정리, CSV(성과표/매매내역)·JSON 다운로드를 담당하며 기존 `weekly.js`와 Node 테스트(`test_strategy_display.js`) 계약을 유지.
+- **검증**: `tests/test_strategy_analytics.py` 5개 회귀 테스트 추가(Python 233개·JavaScript 17개·JS 구문 검사·`git diff --check` 통과), 기존 저장 레코드 3건 직렬화(`allow_nan=False`) 검증, 격리 브라우저(7개 전략, 모의 AI, 유료 호출 0회) 7개 탭·상호작용·새로고침 복원·모바일(390px)·콘솔 오류 0건 확인. 실제 OHLCV 수집 및 유료 AI 신규 호출은 미검증.
+
+## 현재 서비스와 검증 범위 (1.51 · 2026-12-13)
+
+Finvestige는 사용자가 글로 설명한 투자 전략을 전통적인 매매 규칙 및 AI의 독립적인 판단과 같은 조건에서 비교하는 로컬 웹 앱이다. 과거 시세로 모의 거래를 계산하며 실제 주문은 전송하지 않는다.
+
+| 화면 | 사용자가 할 수 있는 일 | 이번 검증 결과 |
+| --- | --- | --- |
+| 투자 전략 비교 | 자연어 규칙을 확인하고 주간 목표 비중과 실제 체결을 모델별로 비교 | 3개 모델의 39회 판단과 7개 전략 결과 저장 완료 |
+| AI 성능 실험실 | 주가에 뉴스·재무를 추가하거나 입력 길이와 모델을 바꿔 비교 | 8개 조건 완료. 판단 시점과 입력 근거 770개의 시각 대조 |
+| AI 종목 분석 | 재무·기술·뉴스·위험별 근거와 종합 의견 확인 | 4개 역할과 종합 해설 성공. 삼성전자 사례의 베타는 산출 불가 |
+| AI 포트폴리오 진단 | 종목을 검색해 수량과 현금을 입력하고 비중·위험·조정 의견 확인 | 전문 4개 직접 호출과 종합 분석 구현. 모의 응답 검증 완료 |
+| 백테스트·결과 조회 | 평가액과 손익, 매매 기록을 확인하고 저장한 결과 다시 열기 | 여러 기능의 결과 34개 검산. 체결 137건 모두 신호 후 발생 |
+
+예시 입력 버튼은 조건을 채운다. 가격과 뉴스·재무는 실제 제공처에서 수집한다. AI 성능 실험실은 사용자가 파일을 준비할 필요 없이 선택한 자료를 수집한다.
+
+### 통합 검증 재현 조건
+
+| 대상 | 입력 및 실행 경로 | 확인 방법 |
+| --- | --- | --- |
+| 주간 비교 | 삼성전자·애플, 2025-01-01~04-01, 1,000만 원, 추가 납입 없음. weekly_hub.interpret 이후 server.start_research 실행 | 모델별 13회 판단과 재사용 여부, 실제 주문, 해설, 저장 결과 재조회 대조 |
+| 실험실 | 2025-01-01~01-29, 월별 판단 1회. 기준은 mini·주가·중간 길이 | 자료 유형 3개, 모델 2개, 길이 2개를 각각 기준에서 변경해 기준 포함 8개 조건 구성 |
+| 공개 시점 | 삼성전자 뉴스 102건, 애플 뉴스 100건, 재무·공시 각 2건 수집 | 실제 입력의 observedAt 또는 publishedAt이 asOf 이내인지 확인. 조건별 중복을 포함한 입력 수와 수집 건수는 별개 |
+| 종목·포트폴리오 | 삼성전자 2025-01-15 기준 분석. 별도 진단은 삼성전자 15주, 애플 5주, 현금 100만 원 및 300달러의 시험용 보유 조건 | 종목 분석의 성공 여부와 TradingAgents의 전문 역할 실행 여부를 분리해 확인 |
+| 계산 검산 | 각 결과의 최종 평가액을 마지막 자산 가치와 대조 | 손익은 평가액에서 누적 납입액을 차감하고 단순수익률은 손익을 누적 납입액으로 나눠 검산. signalAt이 체결 시각보다 앞서는지 검사 |
+
+입력 길이별 주가 근거는 짧은 입력 1,995토큰, 중간 입력 5,948토큰, 긴 입력 11,956토큰이었다. 이 수치는 당시 입력 자료의 크기이며 전체 요청·응답 사용량과 다르다. 재실행 시 제공처 자료와 모델 응답은 달라질 수 있다.
+
+### 다음 작업 순서
+
+1. tradingagents_adapter.py의 parse_events와 run_review에서 종합 응답과 전문 역할별 상태를 구분한다. 이번 실행의 전문 역할은 모두 omitted였으며 실행 기록도 비어 있었다. 역할별 실행 기록을 확인한 뒤 협업 성공 여부를 판정한다.
+2. four_strategies.py에서 조회 전 선정 목록을 추적하고 data_service.py의 가격 오류에 종목·날짜를 기록한다. KODEX 200의 2024-10-30 수정종가 누락을 재현하고 삼성전자 분석의 베타 계산도 확인한다. 결측 가격을 임의로 채우지 않는다.
+3. openai_ai.py의 직접 연결과 TradingAgents 하위 프로세스의 환경 설정을 점검한다. 기본 환경과 지정 프록시 환경에서 모델 조회와 실제 응답을 각각 확인한다.
+4. weekly_hub.py의 report_input이 전달하는 endExclusive는 계산에서 제외되는 다음 날이다. 4월 1일 종료 사례에서 해설도 4월 1일로 표시되는지 검증한다. 계산 기간은 유지한다.
+
+### 검증 범위를 읽는 법
+
+자동 테스트는 Python 228개와 JavaScript 17개가 통과했다. 실제 AI 호출은 격리된 서버 작업으로 검증했다. 아래 버전별 기록의 미검증 표시는 각 작업 당시의 상태다. 이번 문서 정리에서는 앱 동작을 바꾸거나 유료 호출을 반복하지 않았다.
+
+## 실제 AI 호출 통합 검증 (1.50 · 2026-12-13)
+
+- 계정과 분리한 임시 DB에서 실제 제공처 데이터와 OpenAI 응답으로 서버 작업 생성, 분석, 결과 저장 및 재조회를 확인했다. 이 환경은 직접 DNS 조회가 실패해 테스트 프로세스에서만 지정 HTTPS 프록시를 사용했다. 앱 기본 연결 설정은 유지했다. 브라우저·Google 로그인·운영 서버 검증은 제외했다.
+- 삼성전자·애플의 2025년 1월 1일~4월 1일 전략 비교에서 GPT-5.4 자연어 해석, 매주 3개 모델의 판단 39회(각 13회, 재사용 없음), 종합 해설과 전략 7개 저장에 성공했다. GPT-5.4는 1건, mini는 3건 체결됐다. nano는 13회 모두 HOLD로 현금을 유지했다. 해설에 종료일 다음 날인 4월 2일이 표시돼 종료 경계 표기를 확인해야 한다.
+- 실험실은 2025년 1월 1~29일 삼성전자·애플의 8개 조건을 각각 한 번 판단했다. 입력 자료 4종, 길이 3단계, 모델 3종의 기준 조건을 공유한 비교다. 뉴스 202건과 재무·공시 4건을 수집했다. 실제 입력 770개(조건 간 중복 포함)의 시각이 판단 시점 이내였고 조건별 자료 유형도 일치했다. 장기 성과나 모델 우열을 검증한 실험은 아니다.
+- 삼성전자 종목 분석은 근거 15개로 4개 역할과 종합 해설이 성공했다. 별도 전략 후보 선정, 분석회의, 수동 종목 4개 전략 비교와 3단계 결과 해설, 연구용 후보 선정·요약도 성공했다.
+- 자동 선정 후 2025년 1분기 비교에서 가격 검증 오류로 중단됐다. 후보 12종의 동일 기간 시세를 대조하니 KODEX 200의 2024년 10월 30일 수정종가가 누락됐다. 최초 선택 목록이 저장되지 않아 직접 원인은 확정하지 않았다. 이 ETF를 기준으로 삼는 삼성전자 분석에서도 베타를 산출하지 못했다. 2026년 1~4월 별도 자동 선정은 해당 ETF 포함 4종목으로 4개 전략 모두 완료했다.
+- TradingAgents는 구조화된 종합 진단을 반환했지만 기업·정량·거시·위험 역할은 모두 생략됐다. 실행 기록에도 전문 역할 실행이 없어 다중 에이전트 검증은 부분 성공으로 분류했다.
+- 전략 결과 34개의 최종 평가액·손익·단순수익률을 검산하고 체결 137건이 해당 신호 이후에 발생했는지 확인했다. 제품 코드는 변경하지 않았다.
+
+## 주요 기능 점검 및 작업 복구 개선 (1.49 · 2026-12-13)
+
+- 서버 재시작으로 작업 조회가 404를 반환하면 해당 작업의 식별자만 지운다. 일시적 통신 장애에는 유지하며 사용자가 재시도할 수 있도록 입력을 복구한다. 포트폴리오 진단도 복원 실패 시 버튼을 다시 활성화한다.
+- 종목 검색 중 선택 목록이 같으면 변경 이벤트를 보내지 않는다. 포트폴리오 전략 비교에서는 가장 최근 조건 검증 결과만 반영하며 AI 제안 준비와 실행 중 입력 변경을 막는다.
+- 주간 실행 한도를 소진한 비교에서는 조건 수정으로 안내한다. 실험실은 재개 시 이전 일시정지 메시지를 제거하며 여러 모델의 이름을 함께 표시한다.
+- 자동 테스트 Python 228개, JavaScript 17개 통과. 실제 삼성전자·애플 2025년 시세와 환율로 규칙 4종 실행 및 저장·복원을 검증했다. 실제 Google 로그인, 유료 모델 응답 및 모바일 실기기 검증은 포함하지 않았다.
+
+## AI 모델별 주간 투자 비교 (1.48 · 2026-12-13)
+
+- 투자 전략 비교의 AI 자율 투자에서 GPT-5.4, mini, nano를 복수 선택한다. 기본값은 mini 한 개다. 규칙만 비교할 때는 모델을 호출하지 않는다.
+- 시세·기간·자금·수수료를 동일하게 적용하고 모델별 보유 계좌와 판단 기록을 분리한다. 날짜별 목표 비중, 체결 금액과 판단 근거를 비교하고 성과표에 모델별 결과를 표시한다.
+- 기존 단일 모델 기록은 mini로 복원한다. 중단되면 완료된 전략은 유지하고 남은 판단부터 재개한다. 실행 한도는 모델 전체가 공유한다.
+- Python 228개, JavaScript 13개 통과. 모의 응답으로 모델별 매수 종목 분리, 중단 후 재개, 선택 순서 변경 시 판단 재사용, 날짜별 표시를 확인했다. 실제 유료 호출은 미검증이다.
+
+## 과거 뉴스와 공개 재무 공시 수집 (1.47 · 2026-12-12)
+
+- 실험실은 Finnhub·OpenDART 키가 없거나 조회 결과가 비면 Google News 기간 검색, DART 정기보고서 요약재무정보, SEC EDGAR XBRL로 보완한다. 미국 기업 식별에는 Yahoo Finance 공시 링크를 사용한다. 공시일만 있으면 현지 다음 날부터 허용하며 판단 이후 자료는 제외한다.
+- 종목 분석과 포트폴리오 진단은 현재 재무 지표나 뉴스가 없을 때 같은 공개 경로를 사용한다. 과거 종목 분석은 최근 180일 공시와 최근 30일 뉴스만 조회한다. 공시 수치는 원래 기간과 단위를 유지한다. 포트폴리오에서 종목별 출처·뉴스 건수를 확인할 수 있다.
+- 삼성전자·애플 2025년 1분기 실험은 준비 기간 포함 뉴스 101건·123건과 공시 각 3건으로 월별 4조건 총 12개 입력 준비를 검증했다. 과거 종목 분석과 현재 포트폴리오 진단의 자료 수집도 실연동했다. 유료 AI 생성은 검증 대상에서 제외했다.
+- 기사 제목은 시간대별 표본이며 제공처 제한으로 수집량은 달라진다. ETF, 공시 양식 차이, 식별자 누락으로 자료가 없을 수 있다. 기존 실험은 재현용 원본을 유지하므로 재수집하려면 새 실험을 시작한다.
+
+## AI 자율 투자 응답 한도 및 재개 개선 (1.46 · 2026-12-12)
+
+- 주간 판단의 추론 포함 출력 상한을 512에서 4,096토큰으로, 종합 해설은 2,048에서 4,096토큰으로 조정했다. 모델과 주간 판단 주기는 유지한다. 실제 사용량으로 정산하며 실행별·일별 한도를 유지한다.
+- 이전 두 응답 형식에서 저장한 판단은 동일 계정의 원본 시세 및 계좌 상태 검증을 거쳐 재개한다. 구버전 판단이 섞인 결과는 새 실험의 공용 판단 경로로 사용하지 않는다. 응답이 잘리면 임의 매매나 자동 재호출 없이 일시정지한다.
+- 서버가 새 한도를 지원하는지 실행 전에 확인한다. 서버 재시작 후 기존 결과에서 ‘이어서 비교하기’를 누른다. 중단 기록 두 건의 복사본과 모의 응답으로 재개를 검증했다. 실제 유료 호출은 미검증이다.
+
+## AI 성능 실험실 예시 입력 (1.45 · 2026-12-12)
+
+- ‘예시 데이터 넣기’는 삼성전자·애플, 2025년 1분기, 초기 1천만 원, 월 1회 판단, 조건별 1회로 설정한다. 기존 입력 교체는 확인 후 진행한다.
+- 선택한 비교 목적을 유지한다. 데이터 비교는 4종, 입력 길이 비교는 주가 3단계, 모델 비교는 mini·nano 2종, 고급 실험은 두 모델과 주가·뉴스 포함 여부, 짧음·중간 길이의 8개 조합을 채운다.
+- 버튼은 입력만 변경한다. 실제 자료 수집과 AI 판단은 실험 시작 후 진행한다. 입력 동작 검증과 외부 서비스 실연동 검증은 구분한다.
+
+## 전략 비교·포트폴리오 진단 예시 입력 (1.44 · 2026-12-12)
+
+- 투자 전략 비교에서 ‘예시 데이터 넣기’를 누르면 2025년 삼성전자·애플 투자 조건과 주간 분할 매수·익절 규칙, 포트폴리오 비교용 60/40 비중을 채운다. 선택한 탭은 유지한다.
+- 포트폴리오 진단에서 한국·미국 혼합형, 미국 기술주 집중형, 국내 대형주·ETF 분산형 중 하나를 선택해 보유 내역과 현금을 입력한다.
+- 기존 입력 교체 시 확인하며 취소하면 유지한다. 예시는 수정 가능하고 자동 실행·저장하지 않는다. 당시 필수였던 주간 비교 전 확인 체크는 1.61에서 제거했다. 시세나 결과를 생성하지 않으며 이번 변경의 검증 범위는 입력 동작까지다.
+
+## AI 성능 실험실 자동 수집 (1.43 · 2026-12-12)
+
+`/experiment-lab`에서 종목과 기간, 입력 조건을 정하고 **실험 시작**을 누르면 서버가 필요한 자료를 한 번 수집하고 AI 판단과 백테스트를 이어서 진행한다. 기본 비교는 주가와 주가 + 뉴스다. 주가 + 재무, 주가 + 뉴스 + 재무도 선택할 수 있다. 모델·입력 길이·고급 비교에도 동일하게 적용한다. 별도의 수집 버튼, 조건 확인 단계, 근거 파일 업로드 및 JSON 입력은 화면에서 제거했다.
+
+- 로그인과 쓰기 권한을 검증하는 `POST /api/experiment/start`는 사용자 문서 대신 선택한 조합의 자료 유형을 합쳐 사용한다. 주가만 선택하면 뉴스나 재무를 조회하지 않는다. 진행 화면과 저장 결과에 종목별 출처·건수·자료 부족 여부를 표시한다. 동일 공시의 여러 회계 항목은 공시 링크 기준 한 건으로 센다.
+- 한국 뉴스는 Google News 한국어 RSS를 종목명과 날짜 구간으로 검색한다. 제목에 종목명이 있고 언론사, 시간대 포함 게시 시각, HTTPS 출처가 확인된 제목만 사용한다. 조회 범위는 시작 전 180일부터 종료일 한국 시간 오전 9시까지다. 최대 12개 구간에서 중복을 제거하고 시간대별로 표본을 뽑는다. 과거 검색에 실패하거나 결과가 없으면 최근 Yahoo Finance 자료를 같은 날짜 기준으로 점검한다. 기사 전문이나 전체 보도 이력은 보장하지 않는다.
+- 한국 재무는 OpenDART(`DART_API_KEY`), 미국 재무와 과거 뉴스는 Finnhub(`FINNHUB_API_KEY`)를 사용한다. 미국 키가 없으면 최근 Yahoo Finance 뉴스만 확인한다. 키 설정은 서버 관리자가 담당한다.
+- 판단일 오전 9시까지 공개된 최근 180일 자료만 전달한다. 필수 자료가 없는 판단일이 있으면 해당 조합 전체를 자료 부족으로 표시하며 대체 기사를 생성하지 않는다. 같은 조건에서는 모델별로 동일 자료를 사용한다. 저장 결과의 재열람과 이어가기는 기존 시세 및 문서를 사용한다.
+
+검증 결과는 Python 220개, Node 8개 통과다. 실제 삼성전자 2025년 1분기 시세와 준비 기간을 포함한 한국 뉴스 제목 199건으로 월별 두 조건을 확인했다. AI 응답은 테스트 대역으로 대체했다. Finnhub·OpenDART 인증 수집 및 유료 AI 생성은 이번 검증에 포함하지 않았다.
+
+## 투자 전략 비교 선택 종목 상한 10개 확장 (1.42 · 2026-12-12)
+
+`strategy_hub.py`(`common`, `validate`), `static/strategy_hub.html`(`#candidate-picker[data-max="10"]`), `tests/test_strategy_hub.py`: 투자 전략 비교(`/strategy-hub`, 주간 비교 포함)의 공통 종목 상한을 5개에서 10개로 상향했다. Python 215개·Node 5개 테스트 및 `git diff --check` 통과.
+
+## 자산 추가 모달 ‘선택 완료’ 버튼 상단 이동 (1.41 · 2026-12-12)
+
+`static/investment.css`, `static/strategy_hub.html`, `static/portfolio.html`, `static/experiment.html`, `static/stock.html`, `static/four.html`, `static/rules.html`: `#candidate-dialog` 하단 `.candidate-footer`의 `#candidate-dialog-count`와 `#candidate-done`을 상단 `.candidate-heading-actions`로 이동했다. Python 214개·Node 5개 테스트 및 `git diff --check` 통과.
+
+## 투자 분석 화면 정리 (1.40 · 2026-12-12)
+
+홈의 예시 차트를 실제 비교 방식 선택 메뉴로 교체했다. 투자 전략 비교에서는 사용자가 종목을 검색해 추가하고 매매 규칙을 종목별로 펼쳐 확인한다. 포트폴리오 유형별 가상 구성은 선택 메뉴에서 불러올 수 있다.
+
+투자 전략 비교, AI 성능 실험실, 포트폴리오 진단에서 서비스 이용 단가와 청구 예상액, 사용량 안내를 제거했다. 실험실의 입력 길이 조건, 거래 수수료와 환전 비용, 외부 전송 안내는 유지한다. 주간 비교의 기본 한도와 기존 기록의 재개 한도, 일일 그룹 한도, 사용량 정산은 내부에서 유지한다. 비용을 표시하지 않아도 외부 모델 이용료가 발생할 수 있다. 이 변경은 사용자 화면에 적용하며 서버의 원본 기록 및 API 응답에는 운영 정보가 포함될 수 있다.
+
+과거 저장 건의 일시정지 문구에서 금액이 노출되지 않는지, 투자 관련 비용이 유지되는지 확인한다. Python 214개와 Node 7개 테스트, 변경 JS 구문 검사, Git 공백 검사를 통과했다. 이번 변경의 실브라우저 및 유료 API 호출은 미검증이다.
+
+## AI 주간 판단 오류 수정 (1.39 · 2026-12-12)
+
+AI 자율 투자 응답에서 무거래와 목표 비중의 구조를 분리했다. 종목과 현금 비중은 각 항목을 한 번씩 요구하고 합계 100%를 검증한다. 주간 근거와 종합 해설의 날짜·지표는 실제 입력에 포함된 값만 선택하도록 제한한다. 잘못된 응답은 사유별로 표시하며 임의 주문이나 자동 재시도를 하지 않는다.
+
+일시정지된 계좌도 전체 전략 수에 포함하며 완료된 AI 판단을 표시한다. 기존 기록은 같은 계정의 저장된 시세와 계좌 입력 해시를 대조한 뒤 미완료 주차부터 재개한다. 구형과 신형 판단이 섞인 기록은 새 실험의 캐시로 등록하지 않는다. 서버를 재시작하고 화면을 새로고침해야 한다. Python 214개·Node 5개 테스트와 격리된 저장 기록 재개 검증을 통과했다. 실제 유료 응답은 미검증이다.
+
+## 내 전략과 AI 비교 (1.38 · 2026-12-12)
+
+서버를 다시 실행한 뒤 `/strategy-hub`에서 1~5개 종목과 초기 자금, 기간을 정한다. 자연어로 입력한 전략은 **AI로 규칙 해석**을 누르면 GPT-5.4가 구조화한다. 미지원 조건은 문장을 수정하거나 직접 설정으로 전환한다. 종목별 수치와 질문을 검토하고 주간 관찰에 동의하면 실행할 수 있다. 기존 전략 설정과 월 납입, 저장 결과는 유지한다.
+
+- **규칙 전략만 먼저 보기**는 확정 규칙과 선택한 매수 후 보유, SMA60 추세, Wilder RSI14 역추세를 공통 엔진으로 계산한다. 미리보기 자체에는 AI 비용이 없다.
+- **AI 포함 비교 실행**은 선택 종목 전체를 주 1회 GPT-5.4-mini에 보내고, 모든 전략이 완료되면 GPT-5.4가 종합 해설을 작성한다. 자율 투자 선택을 해제해도 종합 해설은 호출한다. 자율 판단에는 사용자 원문·규칙·다른 계좌를 보내지 않는다.
+- 시작일 UTC 0시부터 7일마다 관찰하며 그 이후 거래 가능한 종가로 체결한다. 최초 61개 이상 종가가 필요하다. 전량 손절, 매도, 매수 순이며 추가 매수는 실제 매수가와 수량 가중 평단을 사용한다. 주간 판단은 장중 손절을 보장하지 않는다.
+- 결과에는 성과표, 누적수익률과 낙폭, 날짜별 판단·체결, 평균 현금 비중, 비용을 표시한다. 해설과 판단은 과거 학습 가능성이 있는 단일 실험이다. 실제 주문은 발생하지 않는다.
+- 기본 예산은 $0.50이다. 52주 신규 해석·운용·해설은 설계치 기준 총 54회, 약 99,100토큰과 $0.1612다. 실제 시세와 기간에 따라 횟수가 달라진다. 사용량 미확인 요청은 예약액을 보류한다. 중단 시 완료 시점부터 재개하며 해설 실패 시 해설만 다시 요청할 수 있다. 동일 계정의 조건·시세·모델·입력이 일치하는 완료 판단은 재사용한다.
+
+### 구현과 검수
+
+`weekly_hub.py`는 `POST /api/hub/interpret`, `/api/hub/check`, `/api/hub/weekly`, `/api/hub/stop`을 통해 로그인·쓰기 권한을 확인한 뒤 실행한다. 공통 엔진의 정책 함수가 관찰 시점의 계좌와 이전 체결을 받아 무거래 또는 목표 비중을 반환한다. 허용 연산자와 수치 범위, 현금 포함 합계 100%, 근거 키와 해설 참조를 검증한다. 해석·판단·해설의 출력 상한은 각각 1,024·512·2,048토큰이다. 입력 추정과 최대 출력에 15%를 더해 예약하고 실험실 일일 사용량 테이블에서 계정 합계를 확인한다. 외부 앱 등 미기록 호출을 포함한 제공처 잔여량은 알 수 없다.
+
+검수 기준은 미리보기 추가 호출 0회, 5종목 52주 판단 최대 52회, 사용자 전략과 미래 데이터의 이전 판단 입력 격리, 계정별 재사용, 중단·예산·해설 재개다. 자동 테스트와 격리 화면에서 검증했다. 신규 경로의 실시간 제공처 연동 및 유료 응답 품질·토큰 실측은 미검증이다.
+
+## 0.1L AI 포트폴리오 진단 · 투자 조건 입력창 제거 (1.37 · 2026-12-12)
+
+- `static/portfolio.html`, `static/portfolio.js`: ‘투자 조건 (선택)’ 섹션 및 프리셋·전송 페이로드의 조건 필드를 제거해 보유 종목·현금 중심의 단순 입력으로 정리했다. 백엔드 API(`portfolio_diagnosis.validate`) 호환성은 그대로 유지된다. Python 202개·Node 5개·JS 구문 검사·`git diff --check` 통과.
+
+## 0.1K AI 포트폴리오 진단 · 가상 포트폴리오 프리셋 추가 (1.36 · 2026-12-12)
+
+- `static/portfolio.html`, `static/portfolio.js`, `static/portfolio.css`: `#pf-preset-select`(3종: `balanced_kr_us`, `us_tech_focus`, `kr_core_etf`), `#pf-load-preset`, `#pf-clear-form` 추가. 프리셋 적용 시 보유 종목·현금·투자 조건 폼을 채우고 안내 문구(`#pf-dup-note`)를 표시하며, 백엔드 계산 경로(실제 비수정 현재가·환율·상관관계)는 변경하지 않는다.
+- `tests/test_portfolio_diagnosis.py`: 프리셋 컨트롤 ID 존재 확인 추가. Python 202개·Node 5개·JS 구문 검사·`git diff --check` 통과, 격리 브라우저 E2E(프리셋 입력 → 무료 정량 진단 → 초기화, 콘솔 오류 0건) 확인.
+
+## 0.1J UI 문구·시각 요소 및 테스트 페이지 느낌 요소 정리 (1.35 · 2026-12-12)
+
+- **공통 스타일 (`static/theme.css`, `static/investment.css`)**: 모서리 반경(`10px`/`8px`)·그림자·호버 모션을 정제하고, 한국 금융 표 관례에 맞춘 숫자 강조 유틸리티(`.num-up`, `.num-down`, `tabular-nums`)를 추가했다.
+- **랜딩·계정 (`static/home.html`, `static/home.css`, `static/home.js`, `static/account.js`)**: 히어로의 궤도·반짝이(`✧`)·추상 구체를 정적 UI 구조 미리보기 카드(`.hero-preview`, 예시 고지 포함)로 교체하고, 영어 대문자 eyebrow·유니코드 기호를 제거해 문체를 `~합니다`로 통일했다. `build_standalone.py`로 `FolioLab.html`을 재빌드했다.
+- **투자 도구 4개 화면 (`static/strategy_hub.*`, `static/portfolio.*`, `static/experiment.*`, `static/stock.*`)**: 영어 eyebrow·섹션 번호·반복 `완료` 배지를 정리하고, `#ta-status-banner`는 연동 이상(`!st.ready`) 시에만 표시하도록 변경했다. 영문 우선순위(`high`/`medium`/`low`)를 한국어로 변환하고, 원시 JSON `<pre>` 노출을 목록 또는 접이식 메타데이터로 축소했다. 기존 DOM ID·라우트·API 계약은 그대로 보존했다.
+- **검증**: Python 202개·Node 5개·JS 구문 검사·`git diff --check` 통과, 격리 브라우저(유료 AI 미호출)에서 4개 주요 화면 시각·동작·콘솔 오류 0건 확인.
+
+## 0.1I TradingAgents v1.0.2 실연동 검증 및 수정 (1.34 · 2026-12-12)
+
+- `tradingagents_adapter.py`: 계정별 `config.json`에 `providers.openai.contextWindow=200000`을 명시해 `openai/gpt-5.4`가 기본 32,768토큰으로 제한되던 문제를 수정하고, 보충 뉴스 요약을 경량화했다.
+- `portfolio_diagnosis.py`: `compute_historical_risk()`에서 한국 종목(`005930.KS`)의 raw yfinance `Adj Close`에 간헐적 `NaN` 행이 섞일 때 비-NaN 행을 읽어 1년 변동성·MDD·상관계수를 산출하도록 보완했다.
+- 실연동 검증: 실제 yfinance 시세(`005930.KS`·`AAPL`·`KRW=X`, 상관계수 `-0.235`) + 실제 유료 `@tauric/tradingagents@1.0.2` CLI(`openai/gpt-5.4`) 실행 성공(`exitCode=0`, `52.3초`, 입력 `11,435`/출력 `3,472`토큰, 구조화 JSON·3개 시나리오·제안 비중 합계 100% 검증 통과, 임시 DB 저장·복원 일치). `TAURIC_API_KEY` 미설정 시 하위 에이전트 4개 `omitted` 투명 기록 확인. Python 202개·Node 5개 테스트 통과.
+
+## 0.1H AI 포트폴리오 진단 · TradingAgents v1.0.2 연동 (1.33 · 2026-12-12)
+
+- **외부 패키지·라이선스 고정**: `package.json`에 `@tauric/tradingagents@1.0.2` 고정(업스트림 `TauricResearch/TradingAgents`, 커밋 `647ae8b7dde9571767a466cae08fe4290ef58f22`, Apache-2.0 라이선스, Node.js `>=22` 필요). `node_modules/`는 `.gitignore`로 제외.
+- **신규 모듈·화면**: `tradingagents_adapter.py`, `portfolio_diagnosis.py`, `static/portfolio.html`, `static/portfolio.js`, `static/portfolio.css`, `tests/test_portfolio_diagnosis.py`.
+- **라우팅·API (`server.py`)**: `GET /portfolio-diagnosis`, `GET /api/portfolio/status`(바이너리·고정 버전·키 준비 상태 조회, 무료), `POST /api/recommend`(`kind='portfolio'`, 로그인·CSRF·소유권·`research_runs` 저장 재사용). 마이페이지(`account.js`)에 `/portfolio-diagnosis?saved=<id>` 연결.
+- **어댑터·격리 계약**: 공식 비대화형 CLI(`tradingagents -p ... --json --model openai/gpt-5.4 --reasoning low --limit question.time=3m --limit question.tokens=250000`)를 계정별 `TRADINGAGENTS_HOME=data/ta_homes/<sha256[:16]>`에서 실행. `parse_events()`가 공식 JSONL(`v:1`)의 `agent.started`/`completed`/`failed`/`capped`를 추적해 `equity`·`quant`·`macro`·`risk`별 실행·생략·실패를 기록하며 `model.reasoning.delta`는 노출하지 않음. `parse_and_validate_advice()`가 제안 비중(허용 종목·범위·합계 100%, 가격 누락 시 차단)을 검증.
+- **현황 계산 계약**: 현재 보유 평가금액은 비수정 최근 종가(`Close`, `auto_adjust=False`) + `KRW=X`, 최근 1년 변동성·MDD·상관관계는 수정종가(`Adj Close`)로 분리 계산. 평균 매수가 미입력 시 손익 미표시, 누락 가격 0원 처리 금지 및 목표 비중 제안 제한, 자산군·업종 미확인 시 ‘미분류’, ETF 상장 시장·투자 지역 구분.
+- **검증**: Python 자동 테스트 **202개**(신규 6개)·Node 테스트 5개·JS 구문 검사·`build_standalone.py` 통과 및 `node_modules/.bin/tradingagents --version` (`1.0.2`) 확인. 격리 브라우저(테스트 대역) 7단계 E2E·콘솔 오류 0건 통과. 실제 유료 TradingAgents CLI LLM 호출은 미검증.
+
+## 0.1G AI 성능 실험실 · 모델별 투자 전략 차이 비교 (1.32 · 2026-12-11)
+
+- `openai_ai.py`: `EXPERIMENT_MODELS`(`gpt-5.4`, `gpt-5.4-mini`, `gpt-5.4-nano`) 및 `check_models()` 추가. 기본 경로(`allow_experiment=False`)는 기존 `gpt-5.4` 단일 모델 계약을 유지한다.
+- `experiment_lab.py` (`VERSION='experiment-2.0'`, `experiment-1.0` 호환): 4가지 `compareMode`(`model`, `data`, `length`, `advanced`), 모델별 동일 `evidence()` 캐시 및 설정 기록, 투자 행동 지표(`cell_behavior`: 평균 현금 비중·종목별 비중·거래 수·회전율), 모델 간 날짜별 판단 차이(`build_model_comparison`: 최대 비중 차이·현금 차이·직전 대비 방향 불일치·동일 입력 해시 검증), SQLite `experiment_daily_usage` 기반 그룹별 일일 토큰 예산 가드(UTC 일자 = KST 09:00 초기화, 안전 여유, 요청 직전 차단·`pauseReason='daily_budget'` 저장·재개) 구현.
+- `server.py`: `GET /api/experiment/budget`(로그인), `POST /api/experiment/check-models`(로그인·CSRF·메타데이터 조회만), `POST /api/experiment/estimate`(그룹별 호출 수·예상 최대 토큰·앱 기록 사용량·경고 반환).
+- UI (`static/experiment.html`, `static/experiment.js`, `static/experiment.css`): 비교 모드 선택, 모델 체크·계정 접근 확인, 그룹별 일일 예산·안전 여유 설정, 성과·행동·효율 통합 표, 날짜 클릭 모델 간 비교 패널(`#date-compare`) 추가.
+- 검증: Python 자동 테스트 **196개**(신규 4개)·Node 테스트 5개·JS 구문 검사 통과. 격리 브라우저(테스트 대역)에서 모델 접근 확인 → 그룹별 추정 → 3모델 실행 → 성과·행동·날짜별 방향 불일치·동일 해시 → 차트 → 새로고침 복원 및 콘솔 오류 0건 확인. 실제 `gpt-5.4-mini`/`gpt-5.4-nano` 유료 호출은 미검증.
+
+## 0.1F 통합 비교 실연동 검증 및 환율 검증 버그 수정 (1.31 · 2026-12-11)
+
+- `strategy_hub._build_ai_candidates()`에서 미국 종목(`USD`) 포함 시 `KRW=X` 선택 구간을 `data.validate_series()`로 검증할 때 `version`·`fetchedAt` 키 누락으로 `KeyError`가 발생하던 오류를 수정하고, 실제 `validate_series`를 호출하는 회귀 테스트(`test_usd_training_validation_uses_real_validator`)를 추가했다.
+- 실연동 검증: 실제 yfinance 시세(`005930.KS`, `AAPL`, `KRW=X`, `stale=false`)와 실제 OpenAI API(`gpt-5.4-2026-03-05`)로 `check_connection` → `prepare_ai`(1회 유료 호출, 입력 1,382 / 출력 172 · 추론 151토큰) → `run`(추가 호출 0회, 5전략 `completed`) → 임시 DB 저장·복원 일치 확인. Python 자동 테스트 **192개**·Node 테스트 5개 통과.
+- 미검증: 로컬 `.env`에 `FINNHUB_API_KEY`·`DART_API_KEY`가 없어 Finnhub/OpenDART 인증 수집은 미검증 유지.
+
+## 0.1E 투자 전략 비교 통합 화면 (1.30 · 2026-12-11)
+
+- 신규 모듈·화면: `strategy_hub.py`, `static/strategy_hub.html`, `static/strategy_hub.js`, `static/strategy_hub.css`, `tests/test_strategy_hub.py`. 공통 `theme.css`·`investment.css`·`candidate-picker.js` 재사용.
+- 라우팅·API (`server.py`): `GET /strategy-hub`, `POST /api/hub/estimate`(로그인·CSRF·유료 호출 없음), `POST /api/hub/prepare-ai`(로그인·CSRF·평가 전 1년 선택 구간 AI 제안 사전 확인), `POST /api/recommend`(`kind='hub'`, 기존 비동기 작업·소유권·`research_runs` 저장 재사용).
+- 계산·격리 계약: 모든 전략은 `backtest_engine.simulate`(`unified-1.1`)만 호출하며 중복 백테스트 엔진을 두지 않는다. 직접 설정(일시금/분할매수 × 보유/분기/밴드, 최대 2개)·룰베이스 4종(초기 목돈 기준)·AI 제안(평가 전 1년 선택 구간, 단일/분산 × 일시금/적립식)을 동시 비교한다. AI 실패(`AIError`) 시 자동 재호출·룰베이스 대체를 금지하고 해당 전략만 `status='failed'`로 표시하며, 준비 데이터 부족 시 해당 전략만 `status='insufficient'`로 기록한다. 납입 조건이 혼재된 비교는 `fairness.mixedCashflow=true`와 함께 `twr`을 기본 지표로 표시한다.
+- 호환성: 전체 HTML 상단 메뉴를 `투자 전략 비교`·`AI 종목 분석`·`AI 성능 실험실` 3개로 정리하고 `account.js` 마이페이지에 `kind='hub'` → `/strategy-hub?saved=<id>` 링크를 추가했다. 기존 경로(`/ai-strategy`, `/strategy-compare`, `/strategy-result`, `/rule-strategies`, `/backtest`, `/research`)와 기존 저장 결과 화면은 유지한다.
+- 검증: Python 자동 테스트 **191개**(신규 6개 포함)·Node 테스트 5개·JS 구문 검사·`build_standalone.py` 통과. 격리 테스트 서버(테스트 가격·모의 AI)에서 브라우저 E2E(홈→로그인→공통 입력→호출량 확인→AI 사전 확인→통합 실행→차트/표/거래내역→새로고침 복원→마이페이지 링크, 콘솔 오류 0건) 및 모바일 CSS 보완 확인. 실제 외부 시세·인증 수집·유료 AI 호출은 미검증.
+
+## 0.1D 뉴스·재무 수집 TLS 보완 및 1차 실연동 점검 (1.29 · 2026-12-11)
+
+- `evidence_collection.py`의 `Client.get()`이 기본 `urllib.request.build_opener(NoRedirect())`만 사용해 macOS Python 가상환경에서 Finnhub·OpenDART HTTPS 인증서 검증에 실패하던 오류를 수정했다. `urllib.request.HTTPSHandler(context=openai_ai.tls_context())`를 추가해 시스템 CA와 `certifi`를 함께 읽고 인증서·호스트 검증을 유지한다.
+- 오류 분류를 보완했다: HTTP 401/403은 인증·요금제·권한 안내, HTTP 429는 조회 한도 초과, `ssl.SSLCertVerificationError`는 인증서 검증 안내, `TimeoutError`는 시간 초과, OpenDART `010`/`011`은 인증키 오류, `020`은 일일 요청 한도 초과로 구분하며 URL·키·원본 응답 본문은 노출하지 않는다. `HTTPError` 응답 스트림을 명시적으로 닫는다.
+- 검증: 실제 네트워크에서 Yahoo 최근 뉴스 폴백(`005930.KS` 80건·`AAPL` 62~63건, 비-HTTPS 1건 제외, 판단일 커버리지 계산) 및 Finnhub/OpenDART TLS 연결 통과·미인증 오류 분류를 확인했다. Python 자동 테스트 **185개**(신규 TLS·오류 분류 1개 포함), Node 계정 클라이언트 테스트 5개, `node --check static/experiment.js`, `git diff --check` 통과.
+- 미검증: 로컬 `.env`에 `FINNHUB_API_KEY`·`DART_API_KEY`가 없어 Finnhub/OpenDART 실제 인증 수집과 유료 AI 호출은 미검증이다.
 
 ## 0.1C 개발 인계 (1.28 · 2026-12-11)
 
@@ -744,6 +1087,37 @@ python3 build_standalone.py
 
 | 문서 버전 | 수정일 | 변경 내용 |
 | --- | --- | --- |
+| 1.66 | 2026-12-13 | AI 종목 분석에 차트, 분석 의견 시각화와 지표별 설명을 추가했다. |
+| 1.65 | 2026-12-13 | 내 투자 전략 vs AI는 단일 모델로 제한하고 AI 투자 실험실에 조건별 수익률·비용 비교를 배치했다. |
+| 1.64 | 2026-12-13 | AI 성능 실험실의 비교 요약, 성과 추이와 탭별 시각화 추가. |
+| 1.61 | 2026-12-13 | 주간 규칙 확인 체크박스와 포트폴리오 비교 입력 화면 제거, 국내 주식 및 미국 ETF 예시 2종 추가. |
+| 1.60 | 2026-12-13 | 추가 AI 호출 없이 실험 결과를 6개 탭으로 구분하고 국면·입력 정보·비용·판단 지표를 표시한다. |
+| 1.59 | 2026-12-13 | 전문 분석 4개 병렬 호출과 종합 의견, 부분 실패·재시도, 입력 크기 관리 및 구버전 열람 반영. |
+| 1.58 | 2026-12-13 | 체결·비용·기간·월별 검산 강화, 순위와 해설 제외 기준 통일, 원본 변경 시 재개 차단. |
+| 1.57 | 2026-12-13 | 독립 검증기와 결과 화면, 원장 다운로드 구현. |
+| 1.56 | 2026-12-13 | 백테스트 정확성·재현성 검증 설계 및 현행 동작 재현. 제품 동작 변경 없음. |
+| 1.55 | 2026-12-13 | 주요 분석 화면 인쇄 기능 제거 및 진행률 표시 변경. |
+| 1.54 | 2026-12-13 | 사이트 공통 스타일·용어 도움말·그래프 상세 수치·진행 및 오류 안내 개선. |
+| 1.53 | 2026-12-13 | 포트폴리오 구성·위험·비중 조정 시각화 및 누락 자료 표시 개선. |
+| 1.52 | 2026-12-13 | 투자 전략 비교 결과 화면 7개 분석 탭 추가. |
+| 1.51 | 2026-12-13 | 통합 검증 재현 조건과 오류 점검 순서 정리. 제품 동작 변경 없음. |
+| 1.50 | 2026-12-13 | 실제 AI 응답과 시세를 이용한 통합 테스트 결과 및 한계 기록. 제품 동작 변경 없음. |
+| 1.49 | 2026-12-13 | 만료 작업 복구, 비교 조건 갱신, 실험 재개 안내 수정 및 주요 기능 검증. |
+| 1.48 | 2026-12-13 | 주간 자율 투자 모델 선택 및 모델별 판단·체결 비교 추가. |
+| 1.47 | 2026-12-12 | 한·미 과거 뉴스 기간 검색과 DART·SEC 공개 공시 수집, 종목 분석·진단 연동 개선. |
+| 1.46 | 2026-12-12 | 주간 AI 판단과 해설 출력 한도 확대, 기존 중단 지점 재개 및 응답 잘림 안내 개선. |
+| 1.45 | 2026-12-12 | AI 성능 실험실의 네 가지 비교 목적별 예시 입력과 교체 확인 추가. |
+| 1.44 | 2026-12-12 | 전략 비교와 포트폴리오 진단에 예시 입력 버튼과 교체 확인 추가. |
+| 1.43 | 2026-12-12 | 실험 시작 시 뉴스·재무 자동 수집 및 한국 뉴스 기간 검색. 근거 파일 입력 제거, 수집 현황·출처 표시, 공개 시점 검증. |
+| 1.40 | 2026-12-12 | 예시 차트 대신 비교 메뉴 제공. 운영비와 사용량 표시 제거, 매매·환전 비용 및 내부 한도 유지. |
+| 1.39 | 2026-12-12 | 주간 AI 주문·인용 형식 제한, 검증 오류 구분, 기존 저장 기록 재개 및 완료 수 수정. |
+| 1.38 | 2026-12-12 | 자연어 규칙 편집, 주간 독립 AI 투자, 고전 전략 비교, 해설·예산·복원 구현. Python 212개 및 Node 5개 통과. 유료 호출 미검증. |
+| 1.34 | 2026-12-12 | `tradingagents_adapter.py`의 `providers.openai.contextWindow=200000` 설정·프롬프트 경량화 및 `portfolio_diagnosis.py` 한국 종목 NaN 행 폴백 수정 후 실제 시세 + 유료 TradingAgents v1.0.2 CLI 실연동 검증 완료. Python 202개·Node 5개 테스트 통과. |
+| 1.33 | 2026-12-12 | `tradingagents_adapter.py`·`portfolio_diagnosis.py`·`static/portfolio.*`·`package.json`(`@tauric/tradingagents@1.0.2`, Apache-2.0) 구현. 비수정 현재가·환율·누락 가격 제한·JSONL 이벤트 파싱·사용자별 `TRADINGAGENTS_HOME` 격리·비중 검증 반영. Python 202개·Node 5개 테스트 및 격리 브라우저 검증 통과; 실제 유료 CLI 호출 미검증. |
+| 1.32 | 2026-12-11 | `openai_ai.py`·`experiment_lab.py`·`server.py`·`static/experiment.*`에 3모델(`gpt-5.4`·`mini`·`nano`) 비교, 4개 비교 모드, 모델 접근 확인, 행동 지표·날짜별 판단 차이, SQLite 그룹별 일일 예산 가드(KST 09:00 초기화)·일시정지/재개 구현. Python 196개·Node 5개 테스트 및 격리 브라우저 검증 통과; mini/nano 실제 유료 호출 미검증. |
+| 1.31 | 2026-12-11 | `strategy_hub._build_ai_candidates()`의 USD 환율 선택 구간 검증 `KeyError` 수정 및 회귀 테스트 추가. 실제 yfinance 시세(`005930.KS`·`AAPL`·`KRW=X`) 및 실제 유료 OpenAI(`gpt-5.4`, 1회) 통합 비교 실연동 검증 완료(Python 192개·Node 5개 통과). `.env` 미설정으로 Finnhub/OpenDART 인증 수집 미검증 유지. |
+| 1.30 | 2026-12-11 | `strategy_hub.py`, `/strategy-hub`, `/api/hub/estimate`, `/api/hub/prepare-ai`, `kind=hub` 구현으로 AI·룰베이스·직접 백테스트 통합 비교. 공통 엔진·부분 실패 격리·공정 비교(TWR)·계정 저장/복원·기존 URL 호환 반영. Python 191개·Node 5개 테스트 및 격리 브라우저 검증 통과; 실제 시세·인증 수집·유료 AI 미검증. |
+| 1.29 | 2026-12-11 | `evidence_collection.py`에 `certifi` TLS 핸들러 적용 및 HTTP(401/403/429)·SSL·타임아웃·OpenDART(`010`/`011`/`020`) 오류 분류 보완. 실제 Yahoo 최근 뉴스 수집·Finnhub/OpenDART TLS 연결 통과 확인, Python 185개·Node 5개 테스트 통과. `.env` 키 미설정으로 Finnhub/OpenDART 인증 수집 및 유료 AI 미검증. |
 | 1.28 | 2026-12-11 | HANDOFF.md 추가 및 같은 폴더에서 AI 도구를 순차 사용하기 위한 인계 정리. 제품 기능 영향 없음. Python 184개·Node 5개 테스트 통과, 비밀값/로컬 데이터 제외한 로컬 Git 기준 상태 기록. |
 | 1.27 | 2026-12-11 | 요청형 뉴스·재무 수집, Finnhub/OpenDART 연결, 공개일 필터·자료 상한·부족 판단일 표시·수동 자료 병합·다운로드 구현. 184개 테스트 및 격리 브라우저 검증; 실제 제공처 인증 수집 미검증. |
 | 1.26 | 2026-12-11 | 데이터 종류×컨텍스트 길이 통합 실험실, 날짜 제한 근거·토큰 예산, AI 목표 배분, 공통 엔진 평가, 히트맵·비용·반복 통계, 계정 저장·중단·미실행 재개 구현. 171개 자동 테스트 및 격리 브라우저 흐름 확인; 실제 제공처/유료 AI 미검증. |

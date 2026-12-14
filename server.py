@@ -33,11 +33,18 @@ import rule_strategies
 import stock_analysis
 import experiment_lab
 import evidence_collection
+import strategy_hub
+import strategy_analytics
+import portfolio_diagnosis
+import portfolio_agents
 import openai_ai
 import backtest_review
 import accounts
+import validation
 import re
 from engine import validate_request, backtest, InputError
+
+import weekly_hub
 
 STATIC=Path(__file__).resolve().parent/'static'
 TOKEN=secrets.token_urlsafe(24)
@@ -47,8 +54,10 @@ JOB_LOCK=threading.Lock()
 
 
 def start_research(raw,owner_id=None):
-    runner={"four":four_strategies,"rules":rule_strategies,"stock":stock_analysis,"experiment":experiment_lab,"evidence":evidence_collection}.get(raw.get("kind"),recommendations)
+    runner={"weekly":weekly_hub,"four":four_strategies,"rules":rule_strategies,"stock":stock_analysis,"experiment":experiment_lab,"evidence":evidence_collection,"hub":strategy_hub,"portfolio":portfolio_diagnosis}.get(raw.get("kind"),recommendations)
     runner.validate(raw)
+    if runner is weekly_hub:
+        raw={**raw,'_runId':raw.get('resumeId') or 'weekly-'+secrets.token_hex(12)}
     if raw.get('kind')=='experiment':
         raw={**raw,'_runId':raw.get('resumeId') or 'exp-'+secrets.token_hex(12)}
     with JOB_LOCK:
@@ -57,21 +66,56 @@ def start_research(raw,owner_id=None):
         # Completed payloads live in SQLite; retain only recent polling handles.
         while len(JOBS)>=10:JOBS.pop(next(iter(JOBS)))
         ident=secrets.token_urlsafe(16)
-        JOBS[ident]={'id':ident,'status':'running','stage':'data','message':'데이터 확인을 준비합니다.','ownerId':owner_id}
+        JOBS[ident]={'id':ident,'status':'running','stage':'data','message':'데이터 확인을 준비합니다.','progress':5,'ownerId':owner_id}
     if raw.get('kind')=='experiment':JOBS[ident]['experimentId']=raw['_runId']
+    if runner is weekly_hub:JOBS[ident]['runId']=raw['_runId']
+    job_kind=raw.get('kind') or 'recommend'
+    stage_pct={
+        'weekly':{'data':15,'weekly':25,'report':90},
+        'hub':{'ai':20,'data':30,'evaluation':55},
+        'portfolio':{'data':20,'quant':42,'evidence':62,'agents':70,'summary':94},
+        'stock':{'data':25,'agents':60,'summary':85},
+        'experiment':{'data':15,'coverage':30,'experiment':35},
+    }.get(job_kind,{'data':20,'candidates':40,'ai':55,'evaluation':75,'summary':90,'report':90})
+    eval_hits=[0]
     def update(stage,message):
-        with JOB_LOCK:JOBS[ident].update(stage=stage,message=message)
+        with JOB_LOCK:
+            cur=JOBS[ident].get('progress',5)
+            if stage=='coverage':
+                pct=max(cur,stage_pct.get('coverage',30))
+                JOBS[ident].update(stage='data',coverage=message,message='수집한 자료를 판단일별로 확인합니다.',progress=pct)
+            else:
+                text=str(message or '')
+                m=re.search(r'(?:^|\s)(\d+)/(\d+)(?=\s|$)',text)
+                if m and int(m.group(2))>0 and int(m.group(1))<=int(m.group(2)):
+                    done_step=int(m.group(1))-1
+                    total_step=int(m.group(2))
+                    base=stage_pct.get(stage,25)
+                    ceiling=88 if stage=='weekly' else 92
+                    pct=max(cur,min(ceiling,round(base+(ceiling-base)*(done_step/total_step))))
+                elif stage=='evaluation':
+                    eval_hits[0]+=1
+                    pct=max(cur,min(90,stage_pct.get('evaluation',50)+eval_hits[0]*8))
+                else:
+                    pct=max(cur,stage_pct.get(stage,min(85,cur+10)))
+                JOBS[ident].update(stage=stage,message=message,progress=pct)
     def worker():
         try:
             result=runner.run(raw,update,owner_id=owner_id)
-            with JOB_LOCK:JOBS[ident].update(status='done',stage='done',message='분석 완료',result=result)
+            if isinstance(result,dict) and result.get('kind')=='portfolio':
+                result=portfolio_agents.public_result(result)
+            elif isinstance(result,dict) and result.get('kind')=='hub':
+                result=strategy_analytics.enrich_hub_result(result,owner_id=owner_id)
+            elif isinstance(result,dict) and result.get('kind')=='experiment':
+                result=dict(result,validation=validation.validate_experiment(result,owner_id=owner_id))
+            with JOB_LOCK:JOBS[ident].update(status='done',stage='done',message='분석 완료',progress=100,result=result)
         except (InputError,data.DataError) as e:
             with JOB_LOCK:JOBS[ident].update(status='error',error=str(e),details=[e.detail] if isinstance(e,data.DataError) else [])
         except Exception:
             logger.exception('Research failed')
             with JOB_LOCK:JOBS[ident].update(status='error',error='분석 중 오류가 발생했습니다. 서버 로그와 입력 조건을 확인해 주세요.')
     threading.Thread(target=worker,daemon=True).start()
-    return {'job':ident}
+    return {'job':ident, **({'runId':raw['_runId']} if runner is weekly_hub else {})}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -103,14 +147,26 @@ class Handler(BaseHTTPRequestHandler):
                 result,cookies=accounts.status(self.headers);self.response_cookies=cookies
                 self.json(200,{**result,'token':TOKEN});return
             if url.path=='/api/health':
-                self.json(200,{'ok':True,'token':TOKEN,'version':'2.1','catalog':data.catalog_status()});return
+                self.json(200,{'ok':True,'token':TOKEN,'version':'2.1','weeklyTradeSchema':2,'weeklyModels':list(weekly_hub.ai.EXPERIMENT_MODELS),'weeklyTradeOutputLimit':weekly_hub.MODELS['trade'][1],'catalog':data.catalog_status()});return
             if url.path=='/api/ai/status':self.json(200,openai_ai.status());return
+            if url.path=='/api/experiment/budget':
+                user=accounts.require_user(self.headers)
+                self.json(200,experiment_lab.daily_usage(user['id']));return
+            if url.path=='/api/portfolio/status':
+                self.json(200,portfolio_agents.status());return
             if url.path=='/api/research/saved':
                 user=accounts.require_user(self.headers)
                 self.json(200,{'items':recommendations.saved(owner_id=user['id'])});return
             if url.path.startswith('/api/research/saved/'):
                 user=accounts.require_user(self.headers)
-                self.json(200,recommendations.saved(url.path.rsplit('/',1)[-1],owner_id=user['id']));return
+                saved_item=recommendations.saved(url.path.rsplit('/',1)[-1],owner_id=user['id'])
+                if isinstance(saved_item,dict) and saved_item.get('kind')=='portfolio':
+                    saved_item=portfolio_agents.public_result(saved_item)
+                elif isinstance(saved_item,dict) and saved_item.get('kind')=='hub':
+                    saved_item=strategy_analytics.enrich_hub_result(saved_item,owner_id=user['id'])
+                elif isinstance(saved_item,dict) and saved_item.get('kind')=='experiment':
+                    saved_item=dict(saved_item,validation=validation.validate_experiment(saved_item,owner_id=user['id']))
+                self.json(200,saved_item);return
             if url.path.startswith('/api/jobs/'):
                 with JOB_LOCK:job=dict(JOBS.get(url.path.rsplit('/',1)[-1],{}))
                 if job:
@@ -124,6 +180,8 @@ class Handler(BaseHTTPRequestHandler):
             if url.path=='/api/csv-template':
                 self.send_bytes(200,b'date,symbol,name,market,currency,adjusted_close\n', 'text/csv; charset=utf-8');return
             pages={'/':'home.html',
+                   '/strategy-hub':'strategy_hub.html',
+                   '/portfolio-diagnosis':'portfolio.html',
                    '/experiment-lab':'experiment.html','/stock-analysis':'stock.html','/rule-strategies':'rules.html','/strategy-result':'four-result.html','/strategy-compare':'four.html','/ai-strategy':'home.html','/login':'home.html','/mypage':'home.html','/research':'index.html','/backtest':'legacy.html'}
             name=pages.get(url.path,unquote(url.path).lstrip('/'))
             p=(STATIC/name).resolve()
@@ -147,7 +205,7 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<size<=10_000_000:raise InputError('요청 크기가 올바르지 않습니다.')
             raw=json.loads(self.rfile.read(size))
             if not isinstance(raw,dict):raise InputError('요청 형식을 확인해 주세요.')
-            if self.path.startswith('/api/auth/') or self.path.startswith('/api/account/') or self.path=='/api/recommend' or self.path.startswith('/api/experiment/'):
+            if self.path.startswith('/api/auth/') or self.path.startswith('/api/account/') or self.path=='/api/recommend' or self.path.startswith('/api/research/') or self.path.startswith('/api/experiment/') or self.path.startswith('/api/hub/'):
                 host=self.headers.get('Host','')
                 if not re.fullmatch(r'(localhost|127\.0\.0\.1)(:[0-9]{1,5})?',host) or origin!='http://'+host:
                     raise accounts.AccountError('같은 로컬 사이트에서 보낸 요청만 허용합니다.',403)
@@ -164,12 +222,45 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(200,data.import_csv(raw.get('text')));return
             if self.path=='/api/catalog/sync':
                 self.json(200,data.sync_catalog());return
+            if self.path=='/api/experiment/start':
+                user=accounts.require_user(self.headers,write=True)
+                self.json(202,start_research(dict(raw,kind='experiment',autoCollect=True,documents=[]),owner_id=user['id']));return
             if self.path=='/api/experiment/estimate':
+                user=accounts.require_user(self.headers,write=True)
+                self.json(200,experiment_lab.estimate(raw,owner_id=user['id']));return
+            if self.path=='/api/experiment/check-models':
                 accounts.require_user(self.headers,write=True)
-                self.json(200,experiment_lab.estimate(raw));return
+                try:self.json(200,openai_ai.check_models(raw.get('models')))
+                except openai_ai.AIError as e:self.json(400,{'error':str(e)})
+                return
             if self.path=='/api/experiment/stop':
                 user=accounts.require_user(self.headers,write=True)
                 self.json(200,experiment_lab.cancel(raw.get('id'),user['id']));return
+            if self.path=='/api/hub/weekly':
+                user=accounts.require_user(self.headers,write=True)
+                self.json(202,start_research(dict(raw,kind='weekly'),owner_id=user['id']));return
+            if self.path=='/api/hub/check':
+                user=accounts.require_user(self.headers,write=True)
+                try:self.json(200,weekly_hub.estimate(raw,user['id']))
+                except data.DataError as e:self.json(400,{'error':str(e)})
+                return
+            if self.path in ('/api/hub/interpret','/api/hub/stop'):
+                user=accounts.require_user(self.headers,write=True)
+                operation=weekly_hub.interpret if self.path.endswith('interpret') else weekly_hub.stop
+                try:self.json(200,operation(raw,user['id']))
+                except openai_ai.AIError as e:self.json(400,{'error':str(e)})
+                return
+            if self.path=='/api/hub/estimate':
+                accounts.require_user(self.headers,write=True)
+                self.json(200,strategy_hub.estimate(raw));return
+            if self.path=='/api/hub/prepare-ai':
+                user=accounts.require_user(self.headers,write=True)
+                try:self.json(200,strategy_hub.prepare_ai(raw,owner_id=user['id']))
+                except (openai_ai.AIError,data.DataError) as e:self.json(400,{'error':str(e)})
+                return
+            if self.path=='/api/research/delete':
+                user=accounts.require_user(self.headers,write=True)
+                self.json(200,recommendations.delete_saved(raw.get('id'),owner_id=user['id']));return
             if self.path=='/api/recommend':
                 user=accounts.require_user(self.headers,write=True)
                 self.json(202,start_research(raw,owner_id=user['id']));return

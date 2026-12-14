@@ -32,5 +32,22 @@ test('mypage route renders account identity, saved analysis links without questi
   assert.match(nodes.get('#account-body').innerHTML,/test@example.test/);
   assert.doesNotMatch(nodes.get('#account-body').innerHTML,/risk-result|투자성향|검사/);
   assert.match(nodes.get('#account-research').innerHTML,/research\?saved=analysis-1/);
+  assert.match(nodes.get('#account-research').innerHTML,/data-kind-filter="hub"/);
+  assert.match(nodes.get('#account-research').innerHTML,/data-del-id="analysis-1"/);
   assert.equal(typeof nodes.get('#logout-account').onclick,'function');
+});
+
+test('expired polling handles are cleared without losing newer or retryable jobs',async()=>{
+ const s=setup();await s.A.ready;
+ const key='finvestige-portfolio-job-account-A';
+ s.session.set(key,'current');
+ let status=503;
+ s.ctx.fetch=async()=>({ok:false,status,json:async()=>({error:'offline'})});
+ await assert.rejects(s.A.getJob('current',key));
+ assert.equal(s.session.get(key),'current');
+ status=404;
+ await assert.rejects(s.A.getJob('previous',key));
+ assert.equal(s.session.get(key),'current');
+ await assert.rejects(s.A.getJob('current',key));
+ assert.equal(s.session.has(key),false);
 });

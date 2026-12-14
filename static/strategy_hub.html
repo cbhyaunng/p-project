@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f7f9ff">
+  <title>Finvestige · 내 투자 전략 vs AI</title>
+  <meta name="description" content="내 투자 전략과 시장 지표 기반 전략, AI의 수익률과 위험을 비교합니다.">
+  <link rel="icon" href="/folio-mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/research.css">
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/investment.css">
+  <link rel="stylesheet" href="/strategy_hub.css">
+  <script src="/service.js" defer></script>
+<script src="/account.js" defer></script>
+  <script src="/candidate-picker.js" defer></script>
+  <script src="/vendor/echarts.min.js" defer></script>
+  <script src="/strategy_charts.js" defer></script>
+  <script src="/weekly.js" defer></script>
+  <script src="/strategy_hub.js" defer></script>
+<link rel="stylesheet" href="/service.css">
+</head>
+<body class="investment-page">
+  <a class="skip" href="#main">본문으로 이동</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="/" aria-label="Finvestige 홈"><img src="/folio-mark.svg" width="32" height="32" alt=""><span>Fin<span class="brand-blue">vestige</span></span></a>
+      <nav aria-label="주요 메뉴">
+        <a href="/strategy-hub" aria-current="page">내 투자 전략 vs AI</a>
+        <a href="/portfolio-diagnosis">AI 포트폴리오 진단</a>
+        <a href="/stock-analysis">AI 종목 분석</a>
+        <a href="/experiment-lab">AI 투자 실험실</a>
+      </nav>
+      <div class="header-actions"><a class="header-result" id="account-link" href="/login">구글 로그인</a></div>
+    </div>
+  </header>
+
+  <main id="main">
+    <div class="page-heading">
+      <div>
+        <h1>내 투자 전략 vs AI</h1>
+        <p>내 매매 규칙과 기존 전략, AI 한 모델의 매수·매도 시점과 수익률, 손실 위험을 비교하세요.</p>
+      </div>
+    </div>
+
+    <p id="storage-notice" role="status" hidden></p>
+    <section id="hub-gate" class="panel" hidden></section>
+
+    <form id="hub-form" hidden>
+      <!-- 투자 조건 -->
+      <section class="panel">
+        <div class="example-heading">
+          <h2>투자 조건</h2>
+          <details class="hub-preset-menu" id="hub-preset-menu">
+            <summary class="button secondary">예시 전략 불러오기</summary>
+            <div class="hub-preset-list" role="menu" aria-label="예시 전략 목록">
+              <button type="button" class="hub-preset-item" role="menuitem" id="hub-load-preset"><strong>예시 1 · 한미 주식 하락 매수</strong><small>삼성전자 · 애플 · 5% 하락 시 추가 매수</small></button>
+              <button type="button" class="hub-preset-item" role="menuitem" id="hub-preset-kr"><strong>예시 2 · 국내 반도체 분할매수</strong><small>삼성전자 · SK하이닉스 · 4주 간격 적립</small></button>
+              <button type="button" class="hub-preset-item" role="menuitem" id="hub-preset-us"><strong>예시 3 · 미국 ETF 추세 매매</strong><small>SPY · QQQ · 60일 이동평균 추세</small></button>
+            </div>
+          </details>
+        </div>
+        <p id="hub-example-note" class="field-note" role="status"></p>
+        <div class="four-fields">
+          <label>초기 투자금 (원)<input name="capital" type="number" min="10000" max="10000000000" value="10000000" required></label>
+          <label>평가 시작일<input name="start" type="date" value="2025-01-01" required></label>
+          <label>평가 종료일<input name="end" type="date" value="2025-12-31" required></label>
+        </div>
+
+        <section id="candidate-picker" data-max="10">
+          <h3>투자 종목 <span id="candidate-count">0 / 10</span></h3>
+          <input type="hidden" name="symbols">
+          <div id="candidate-selected" aria-label="선택한 투자 종목"></div>
+          <button type="button" class="button secondary" id="candidate-open">자산 추가</button>
+          <p class="field-note">한국·미국 주식과 ETF를 최대 10개까지 선택할 수 있습니다.</p>
+          <div class="hub-actions"><button type="button" id="w-check" class="button secondary">시세 확인</button><span id="w-checked" role="status"></span></div>
+        </section>
+
+        <details class="compact-help">
+          <summary>매매·환전 비용과 무위험 수익률</summary>
+          <div class="four-fields">
+            <label>한국 매매비용 (%)<input name="feeKR" type="number" min="0" max="5" step="0.001" value="0.015"></label>
+            <label>미국 매매비용 (%)<input name="feeUS" type="number" min="0" max="5" step="0.001" value="0.05"></label>
+            <label>환전비용 (%)<input name="feeFX" type="number" min="0" max="5" step="0.001" value="0.1"></label>
+            <label>연 무위험 수익률 (%)<input name="riskFree" type="number" min="0" max="5" step="0.01" value="0"></label>
+          </div>
+        </details>
+      </section>
+
+      <div id="weekly">
+        <section class="panel">
+          <h2>내 투자 방법</h2>
+          <div class="method-tabs" role="tablist" aria-label="내 투자 방법 설정 방식">
+            <button type="button" role="tab" id="w-tab-ai" class="method-tab active" aria-selected="true" aria-controls="w-ai-box">
+              <strong>AI로 전략 작성</strong>
+              <small>자연어 입력 · AI가 규칙 자동 생성 · 수정 가능</small>
+            </button>
+            <button type="button" role="tab" id="w-tab-manual" class="method-tab" aria-selected="false" aria-controls="w-manual-box">
+              <strong>직접 전략 설정</strong>
+              <small>종목별 매매 조건 직접 입력 · AI 호출 없음</small>
+            </button>
+          </div>
+
+          <div id="w-ai-box" role="tabpanel" aria-labelledby="w-tab-ai">
+            <p class="field-note">매수 시점·금액과 매도 조건을 자연어로 적으면 AI가 종목별 규칙으로 정리합니다. 규칙이 생성되면 아래에서 상세 설정을 확인하고 수정할 수 있습니다.</p>
+            <textarea id="w-text" rows="3" maxlength="2000" aria-label="내 투자 방법" style="width:100%" placeholder="예: 삼성전자와 애플에 초기 자금의 30%씩 투자하고, 직전 매수가보다 5% 하락하면 10%씩 추가 매수한다. 평단보다 20% 오르면 전량 매도한다."></textarea>
+            <div class="w-prompt-chips" role="group" aria-label="빠른 전략 문장 예시">
+              <span class="fin-period-label">문장 예시</span>
+              <button type="button" class="fin-chip" data-w-snippet="dip">하락 시 분할매수</button>
+              <button type="button" class="fin-chip" data-w-snippet="sma60">60일선 추세 매매</button>
+              <button type="button" class="fin-chip" data-w-snippet="tp_sl">목표 수익 익절 · 손절</button>
+            </div>
+            <div class="hub-actions">
+              <button type="button" class="button primary" id="w-parse">매매 규칙 만들기</button>
+            </div>
+            <p id="w-summary" role="status"></p>
+          </div>
+
+          <div id="w-manual-box" role="tabpanel" aria-labelledby="w-tab-manual" hidden>
+            <p class="field-note">AI를 호출하지 않고 종목별 최초 매수 비중, 매수·매도 조건, 손절 기준을 직접 설정합니다.</p>
+            <p id="w-manual-empty" class="field-note" hidden>먼저 위 ‘투자 종목’에서 자산을 추가하면 종목별 매매 규칙을 설정할 수 있습니다.</p>
+          </div>
+
+          <div id="w-rules-wrap" hidden>
+            <div class="method-rules-head">
+              <h3 id="w-rules-title">생성된 종목별 규칙 (수정 가능)</h3>
+              <div class="method-weight-tools">
+                <span id="w-weight-sum" class="w-weight-sum" role="status"></span>
+                <button type="button" class="fin-chip" id="w-equal-weights">전체 균등 배분</button>
+              </div>
+            </div>
+            <div id="w-rules"></div>
+          </div>
+          <details class="compact-help"><summary>주간 매매 기준</summary><p>시작일부터 7일마다 한국 시간 오전 9시에 판단하고 이후 첫 거래 가능 종가에 체결합니다. 수수료를 제외한 현지 통화 기준 평단을 사용합니다.</p><p>손절, 매도, 매수 순으로 종목당 한 번 처리합니다. 잔액이 부족하면 종목 순서대로 가용 현금만 사용합니다. 횟수 0은 무제한, 손절 0은 해제입니다.</p></details>
+        </section>
+        <section class="panel">
+          <h2>함께 비교할 전략</h2>
+          <div class="hub-checks">
+            <label class="hub-check-card"><input type="checkbox" value="hold" name="classic" checked><span>매수 후 보유<small>최초 동일 비중</small></span></label>
+            <label class="hub-check-card"><input type="checkbox" value="sma" name="classic" checked><span>이동평균 추세<small>종가가 60일 평균 초과 시 투자</small></span></label>
+            <label class="hub-check-card"><input type="checkbox" value="rsi" name="classic"><span>RSI 역추세<small>14일 RSI 30 이하 진입 · 70 이상 청산</small></span></label>
+            <label class="hub-check-card"><input type="checkbox" value="agent" name="classic" checked><span>AI 자율 투자<small>매주 투자 비중 결정</small></span></label>
+          </div>
+          <div id="w-models">
+            <h3>내 전략과 비교할 AI 한 개 선택</h3>
+            <p class="field-note">선택한 AI가 매주 시세와 가상 계좌의 보유 비중·현금을 보고 매매를 결정합니다. 여러 모델의 판단과 비용은 <a class="text-link" href="/experiment-lab">AI 투자 실험실</a>에서 비교하세요.</p>
+            <div class="hub-checks" role="radiogroup" aria-label="자율 투자 모델 선택">
+              <label class="hub-check-card"><input type="radio" name="tradeModel" value="gpt-5.4-mini" checked><span>GPT-5.4 mini</span></label>
+              <label class="hub-check-card"><input type="radio" name="tradeModel" value="gpt-5.4"><span>GPT-5.4</span></label>
+              <label class="hub-check-card"><input type="radio" name="tradeModel" value="gpt-5.4-nano"><span>GPT-5.4 nano</span></label>
+            </div>
+          </div>
+          <label><input type="checkbox" id="w-fresh"> 저장된 판단 대신 AI가 다시 판단하도록 설정</label>
+          <p id="w-overview" class="field-note"></p>
+          <details class="compact-help"><summary>AI 분석에 사용하는 정보</summary><p>OpenAI에 규칙 작성 시 전략 문장과 종목 코드를, 주간 판단 시 해당 시점의 지표와 가상 계좌를 보냅니다. 결과 해설에는 전략별 성과와 주요 거래 내역을 사용합니다.</p></details>
+          <div class="hub-actions">
+            <button type="button" id="w-preview" class="button secondary">규칙만 비교</button>
+            <button type="button" id="w-run" class="button primary">AI와 비교하기</button>
+          </div>
+        </section>
+      </div>
+      <p id="hub-status" role="status" aria-live="polite"></p>
+      <button type="button" id="w-stop" class="button secondary" hidden>비교 일시정지</button>
+    </form>
+
+    <!-- 4. 통합 결과 비교 -->
+    <section id="hub-results" hidden></section>
+
+    <details class="panel">
+      <summary>백테스트 계산 기준</summary>
+      <p>수정종가와 환율로 원화 자산을 평가합니다. 매매 신호 이후 거래 가능한 첫 종가로 체결하며, 연환산은 365일 기준입니다.</p>
+    </details>
+    <footer><span>Finvestige</span><p>과거 성과는 미래 수익을 보장하지 않습니다.</p></footer>
+  </main>
+
+  <dialog id="candidate-dialog" aria-labelledby="candidate-title">
+    <div class="candidate-heading">
+      <div><h2 id="candidate-title">자산 추가</h2></div>
+      <div class="candidate-heading-actions">
+        <span id="candidate-dialog-count">0 / 10 선택</span>
+        <button type="button" class="button primary" id="candidate-done">선택 완료</button>
+        <button type="button" id="candidate-close" aria-label="닫기">×</button>
+      </div>
+    </div>
+    <div class="candidate-search"><span aria-hidden="true">⌕</span><input id="candidate-query" type="search" aria-label="종목명 또는 코드 검색" placeholder="종목명 또는 코드 검색" autocomplete="off"></div>
+    <div class="candidate-markets" aria-label="시장 필터">
+      <button type="button" data-candidate-market="" aria-pressed="true">전체</button>
+      <button type="button" data-candidate-market="KR" aria-pressed="false">한국</button>
+      <button type="button" data-candidate-market="US" aria-pressed="false">미국</button>
+    </div>
+    <p id="candidate-notice" role="status"></p>
+    <details class="compact-help"><summary>검색 범위·데이터 안내</summary><p id="candidate-coverage"></p></details>
+    <div id="candidate-results"></div>
+  </dialog>
+</body>
+</html>

@@ -1,7 +1,10 @@
 """Provider fixtures only: no live credentials, network or AI requests."""
 import io
 import json
+import ssl
 import unittest
+import urllib.error
+import urllib.request
 import zipfile
 from datetime import datetime, timezone
 from unittest.mock import Mock, patch
@@ -22,19 +25,42 @@ class EvidenceCollectionTests(unittest.TestCase):
         ai=patch('openai_ai.chat',side_effect=AssertionError('Collection must never call AI'))
         self.ai=ai.start();self.addCleanup(ai.stop)
 
+    def test_korean_search_requires_matching_company_publisher_time_and_source(self):
+        def item(title='삼성전자 실적', day='Sun, 20 Dec 2020 10:00:00 +0900',
+                 link='https://news.google.com/rss/articles/a', publisher='신문'):
+            return f'<item><title>{title}</title><pubDate>{day}</pubDate><link>{link}</link><source>{publisher}</source></item>'
+        entries=[item(),item(),item(title='다른 기업'),item(day='unknown'),item(publisher=''),
+                 item(link='http://example.org'),item(day='Wed, 31 Mar 2021 00:00:01 GMT')]
+        feed=('<rss><channel>'+''.join(entries)+'</channel></rss>').encode()
+        with patch.object(ec.Client,'get',return_value=feed) as fetch:
+            result=ec.run(config(symbols=['005930.KS'],types=['news']),owner_id='owner',names={'005930.KS':'삼성전자'})
+        self.assertEqual(len(result['documents']),1)
+        self.assertEqual(result['documents'][0]['publishedAt'],'2020-12-20T01:00:00+00:00')
+        self.assertIn('Google News',result['coverage'][0]['source'])
+        self.assertTrue(all(c.args[0]=='Google News' and 'before:' in c.args[2]['q'] for c in fetch.call_args_list))
+        ec.key.assert_not_called()
+
+    def test_financial_count_is_unique_per_filing(self):
+        rows=[doc(kind='fundamentals',text=text) for text in ['balance','income']]
+        with patch.object(ec,'us_financials',return_value=rows):
+            result=ec.run(config(symbols=['A'],types=['fundamentals']),owner_id='owner')
+        self.assertEqual(len(result['documents']),2)
+        self.assertEqual(result['coverage'][0]['items'],1)
+
     def test_requires_owner_and_valid_conditions(self):
         with self.assertRaises(InputError):ec.run(config())
         for fields in [dict(types=[]),dict(types=['ratios']),dict(symbols=[]),dict(resumeId='old')]:
             with self.assertRaises(InputError):ec.validate(config(**fields))
         self.assertEqual(ec.validate(config(types=['news','news']))['types'],['news'])
 
-    def test_missing_keys_returns_explicit_empty_coverage(self):
-        with patch.object(ec,'key',return_value=''),patch.object(ec.Client,'get') as get:
+    def test_missing_keys_uses_public_filings_and_reports_empty_coverage(self):
+        with patch.object(ec,'key',return_value=''),patch.object(ec,'public_reports',return_value=[]) as fetch:
             result=ec.run(config(types=['fundamentals'],symbols=['A','005930.KS']),owner_id='owner')
-        get.assert_not_called();self.ai.assert_not_called()
+        self.assertEqual(fetch.call_count,2)
+        self.ai.assert_not_called()
         self.assertEqual(result['documents'],[])
-        self.assertTrue(any('FINNHUB_API_KEY' in w for w in result['warnings']))
-        self.assertTrue(any('DART_API_KEY' in w for w in result['warnings']))
+        self.assertIn('SEC EDGAR',result['coverage'][1]['source'])
+        self.assertIn('DART',result['coverage'][0]['source'])
         self.assertTrue(all(len(c['missingDates'])==3 for c in result['coverage']))
 
     def test_publication_dates_are_conservative(self):
@@ -57,7 +83,7 @@ class EvidenceCollectionTests(unittest.TestCase):
     def test_recent_yahoo_fallback_does_not_import_current_news(self):
         rows=[{'content':{'pubDate':'2025-12-20T00:00:00Z','title':'future','canonicalUrl':{'url':'https://example.org'}}},
               {'content':{'pubDate':'2020-12-20T00:00:00Z','title':'old','canonicalUrl':{'url':'https://example.org'}}}]
-        with patch.object(ec,'key',return_value=''),patch('yfinance.Ticker') as ticker:
+        with patch.object(ec,'key',return_value=''),patch.object(ec,'historical_news',return_value=[]),patch('yfinance.Ticker') as ticker:
             ticker.return_value.get_news.return_value=rows
             result=ec.run(config(symbols=['A'],types=['news']),owner_id='owner')
         self.assertEqual([d['text'] for d in result['documents']],['old'])
@@ -97,7 +123,7 @@ class EvidenceCollectionTests(unittest.TestCase):
         with self.assertRaises(ec.ProviderError):ec.dart_codes(client)
 
     def test_partial_provider_failure_preserves_collected_rows(self):
-        with patch.object(ec.Client,'get',side_effect=[[],ec.ProviderError('bounded failure')]),patch.object(ec,'us_financials',return_value=iter([doc(kind='fundamentals')])):
+        with patch.object(ec,'historical_news',return_value=[]),patch('yfinance.Ticker') as ticker,patch.object(ec.Client,'get',side_effect=[[],ec.ProviderError('bounded failure')]),patch.object(ec,'us_financials',return_value=iter([doc(kind='fundamentals')])):
             result=ec.run(config(symbols=['A']),owner_id='owner')
         self.assertEqual(len(result['documents']),1);self.assertTrue(any('bounded failure' in w for w in result['warnings']))
 
@@ -124,6 +150,32 @@ class EvidenceCollectionTests(unittest.TestCase):
         with patch('urllib.request.build_opener') as opener:
             with self.assertRaises(ec.ProviderError):client.get('Finnhub','company-news',{})
             opener.assert_not_called()
+
+    def test_transport_uses_verified_tls_and_classifies_provider_errors(self):
+        with patch('urllib.request.build_opener') as opener:
+            opener.return_value.open.side_effect=urllib.error.HTTPError('https://finnhub.io/api/v1/company-news?token=fixture-key',401,'Unauthorized',{},None)
+            with self.assertRaises(ec.ProviderError) as error:ec.Client().get('Finnhub','company-news',{})
+            handlers=opener.call_args.args
+            https=[h for h in handlers if isinstance(h,urllib.request.HTTPSHandler)]
+            self.assertEqual(len(https),1)
+            self.assertEqual(https[0]._context.verify_mode,ssl.CERT_REQUIRED)
+            self.assertTrue(https[0]._context.check_hostname)
+        self.assertIn('HTTP 401',str(error.exception));self.assertNotIn('fixture-key',str(error.exception))
+        with patch('urllib.request.build_opener') as opener:
+            opener.return_value.open.side_effect=urllib.error.HTTPError('https://finnhub.io/api/v1/company-news',429,'Too Many Requests',{},None)
+            with self.assertRaises(ec.ProviderError) as error:ec.Client().get('Finnhub','company-news',{})
+        self.assertIn('한도',str(error.exception))
+        with patch('urllib.request.build_opener') as opener:
+            opener.return_value.open.side_effect=urllib.error.URLError(ssl.SSLCertVerificationError('cert fail'))
+            with self.assertRaises(ec.ProviderError) as error:ec.Client().get('OpenDART','list.json',{})
+        self.assertIn('인증서',str(error.exception))
+        for status,expected in [('010','인증키'),('020','한도')]:
+            resp=Mock();resp.read.return_value=json.dumps({'status':status}).encode()
+            ctx=Mock();ctx.__enter__=Mock(return_value=resp);ctx.__exit__=Mock(return_value=False)
+            with patch('urllib.request.build_opener') as opener:
+                opener.return_value.open.return_value=ctx
+                with self.assertRaises(ec.ProviderError) as error:ec.Client().get('OpenDART','list.json',{})
+            self.assertIn(expected,str(error.exception))
 
     def test_job_dispatch_uses_collector_and_owner(self):
         class Immediate:

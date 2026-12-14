@@ -42,8 +42,6 @@
   if(review){
    html+=`<section class="panel analysis-panel"><span class="eyebrow">BACKTEST REVIEW</span><h2>백테스트 해설·검증</h2>${review.checks.some(c=>c.status==='fail')?'<p class="notice warning">계산 결과에 불일치가 있어 성과 비교와 AI 해설을 보류했습니다.</p>':''}<div class="review-highlights">${review.highlights.map(h=>`<article><small>${esc(h.title)}</small><h3>${h.labels.map(esc).join(' · ')}</h3><strong>${h.metric==='final'?money(h.value):pct(h.value)}</strong><p>평가 기간의 계산 결과</p></article>`).join('')}</div>${review.comparisons.map(c=>`<div class="review-comparison"><h3>${esc(c.title)}</h3><p>일시금 최종자산 − 적립식 최종자산: <strong>${money(c.delta)}</strong></p><p>${esc(c.text)}</p></div>`).join('')}${reviewSummary(review)}<details class="agent-evidence"><summary>전략별 계산 근거</summary>${review.facts.map(f=>`<p><strong>${esc(f.id)} · ${esc(f.label)}</strong> 납입원금 ${money(f.capital)} · 최종자산 ${money(f.metrics.final)} · 손익 ${money(f.metrics.profit)} · MDD ${pct(f.metrics.mdd)} · 비용 ${money(f.totalCost)}</p>`).join('')}</details></section>`;
   }
-  const usage=result.usage||result.ai?.usage;
-  if(usage)html+=`<details class="compact-help"><summary>AI 처리 기록</summary><p class="field-note">수신한 API 응답 ${esc(usage.calls)}회 · 입력 ${esc(usage.inputTokens)} / 출력 ${esc(usage.outputTokens)} 토큰. 응답을 받지 못한 요청의 비용은 포함되지 않을 수 있습니다.</p></details>`;
   host.innerHTML=html;
  }
  function mountAfter(anchor,result){

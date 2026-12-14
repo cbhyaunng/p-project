@@ -37,7 +37,7 @@ class Stock(unittest.TestCase):
   import sys,types
   from unittest.mock import Mock
   ticker=Mock();ticker.get_news.return_value=[]
-  with patch.dict(sys.modules,{'yfinance':types.SimpleNamespace(Ticker=lambda x:ticker)}):
+  with patch('evidence_collection.historical_news',return_value=[]),patch('evidence_collection.public_reports',return_value=iter([])),patch.dict(sys.modules,{'yfinance':types.SimpleNamespace(Ticker=lambda x:ticker)}):
    result=s.supplementary('AAPL',date(2024,1,1));ticker.get_info.assert_not_called();self.assertIsNone(result['financial'])
  def test_invalid_evidence_id_is_rejected(self):
   value=dict(assessment='neutral',summary='test',points=[dict(text='test',evidenceIds=['wrong'])])

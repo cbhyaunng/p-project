@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f7f9ff">
+  <title>Finvestige · AI 포트폴리오 진단</title>
+  <meta name="description" content="보유 종목·수량·현금을 입력하면 실제 비수정 현재가로 현황을 계산하고 분야별 AI가 포트폴리오를 진단합니다.">
+  <link rel="icon" href="/folio-mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/research.css">
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/investment.css">
+  <link rel="stylesheet" href="/portfolio.css">
+  <script src="/service.js" defer></script>
+<script src="/account.js" defer></script>
+  <script src="/portfolio.js" defer></script>
+<link rel="stylesheet" href="/service.css">
+</head>
+<body class="investment-page">
+  <a class="skip" href="#main">본문으로 이동</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="/" aria-label="Finvestige 홈"><img src="/folio-mark.svg" width="32" height="32" alt=""><span>Fin<span class="brand-blue">vestige</span></span></a>
+      <nav aria-label="주요 메뉴">
+        <a href="/strategy-hub">내 투자 전략 vs AI</a>
+        <a href="/portfolio-diagnosis" aria-current="page">AI 포트폴리오 진단</a>
+        <a href="/stock-analysis">AI 종목 분석</a>
+        <a href="/experiment-lab">AI 투자 실험실</a>
+      </nav>
+      <div class="header-actions"><a class="header-result" id="account-link" href="/login">구글 로그인</a></div>
+    </div>
+  </header>
+
+  <main id="main">
+    <div class="page-heading">
+      <div>
+        <h1>AI 포트폴리오 진단</h1>
+        <p>보유 종목과 수량을 입력해 자산 비중과 주요 위험, 조정 방안을 확인하세요.</p>
+      </div>
+    </div>
+
+    <p id="storage-notice" role="status" hidden></p>
+    <section id="pf-gate" class="panel" hidden></section>
+    <div id="ta-status-banner" class="pf-banner" hidden></div>
+
+    <form id="pf-form" hidden>
+      <!-- 보유 포트폴리오 입력 -->
+      <section class="panel">
+        <div class="example-heading">
+          <h2>보유 종목 및 현금</h2>
+          <div class="pf-preset-bar">
+            <select id="pf-preset-select" aria-label="포트폴리오 유형 선택">
+              <option value="balanced_kr_us">한국·미국 혼합형 (3종목)</option>
+              <option value="us_tech_focus">미국 기술주 집중형 (5종목)</option>
+              <option value="kr_core_etf">국내 대형주·ETF 분산형 (7종목)</option>
+            </select>
+            <button type="button" class="button secondary" id="pf-load-preset">예시 데이터 넣기</button>
+          </div>
+        </div>
+        <p class="field-note">한·미 주식과 ETF를 검색하세요. 소수점 수량도 가능하며 평균 매수가와 현금은 선택 사항입니다.</p>
+        <div id="pf-holdings" class="pf-holdings"></div>
+        <div class="pf-actions">
+          <button type="button" class="button secondary" id="pf-add-asset">종목 추가 (최대 10개)</button>
+          <button type="button" class="button secondary" id="pf-clear-form">초기화</button>
+        </div>
+        <p id="pf-dup-note" class="field-note" role="status"></p>
+        <div class="four-fields">
+          <label>보유 원화 현금 (원 · 선택)<input name="cashKRW" type="number" min="0" step="any" value="0"></label>
+          <label>보유 달러 현금 (USD · 선택)<input name="cashUSD" type="number" min="0" step="any" value="0"></label>
+        </div>
+      </section>
+
+      <!-- 실행 -->
+      <section class="panel">
+        <h2>진단 실행</h2>
+        <div class="pf-checks">
+          <label><input type="checkbox" id="pf-run-ai" checked> AI 멀티에이전트 진단 포함</label>
+        </div>
+        <p class="field-note">AI 진단 실행 시 입력한 포트폴리오 구성과 공개 시장 자료가 외부 모델 제공처로 전송됩니다. 계좌번호 등 개인 식별 정보는 입력하지 마세요.</p>
+        <div class="pf-actions">
+          <button type="submit" id="pf-submit" class="button primary">포트폴리오 진단 시작</button>
+        </div>
+        <p id="pf-status" role="status" aria-live="polite"></p>
+      </section>
+    </form>
+
+    <section id="pf-results" hidden></section>
+
+    <details class="panel">
+      <summary>오픈소스 고지 · 계산 및 진단 한계</summary>
+      <p>TradingAgents의 역할 구성을 참고해 Finvestige가 OpenAI 모델을 직접 호출합니다. 기업·정량·거시경제·위험 분석은 GPT-5.4-mini가 각각 수행하며 GPT-5.4가 의견을 종합합니다.</p>
+      <p>보유 수량 평가금액은 최근 거래일 비수정 종가(Close)와 실제 환율(KRW=X) 기준이며, 최근 1년 변동성·낙폭·상관관계는 수정종가(Adj Close)를 사용합니다. 투자 자문이나 매매 지시가 아니며 과거 성과는 미래 수익을 보장하지 않습니다.</p>
+    </details>
+    <footer><span>Finvestige</span><p>과거 성과는 미래 수익을 보장하지 않습니다.</p></footer>
+  </main>
+
+  <dialog id="candidate-dialog" aria-labelledby="candidate-title">
+    <div class="candidate-heading">
+      <div><h2 id="candidate-title">보유 종목 추가</h2></div>
+      <div class="candidate-heading-actions">
+        <span id="candidate-dialog-count">0 / 10 보유</span>
+        <button type="button" class="button primary" id="candidate-done">선택 완료</button>
+        <button type="button" id="candidate-close" aria-label="닫기">×</button>
+      </div>
+    </div>
+    <div class="candidate-search"><span aria-hidden="true">⌕</span><input id="candidate-query" type="search" aria-label="종목명 또는 코드 검색" placeholder="종목명 또는 티커 검색 (예: 삼성전자, Apple, KODEX)" autocomplete="off"></div>
+    <div class="candidate-markets" aria-label="시장 필터">
+      <button type="button" data-candidate-market="" aria-pressed="true">전체</button>
+      <button type="button" data-candidate-market="KR" aria-pressed="false">한국</button>
+      <button type="button" data-candidate-market="US" aria-pressed="false">미국</button>
+    </div>
+    <p id="candidate-notice" role="status"></p>
+    <details class="compact-help"><summary>검색 범위·데이터 안내</summary><p id="candidate-coverage"></p></details>
+    <div id="candidate-results"></div>
+  </dialog>
+</body>
+</html>

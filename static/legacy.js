@@ -39,7 +39,7 @@ async function api(path,body){
  if(window.FOLIO_STANDALONE)return window.FolioOffline.api(path,body);
  const options=body?{method:'POST',headers:{'Content-Type':'application/json','X-Folio-Token':state.token},body:JSON.stringify(body)}:{};
  const response=await fetch(path,options);const payload=await response.json();
- if(!response.ok){const error=new Error(payload.error||'요청에 실패했습니다.');error.payload=payload;throw error}return payload;
+ if(!response.ok){const error=new Error(window.FinUX?.explain(payload.error,response.status)||payload.error||'요청에 실패했습니다.');error.payload=payload;throw error}return payload;
 }
 function labelMark(a){return a.market==='KR'?'KR':a.type.includes('ETF')?'ETF':'US'}
 function renderPortfolios(){
@@ -80,7 +80,7 @@ async function runBacktest(){
   if(!result.results.some(x=>x.id===state.detail))state.detail=result.results[0].id;
   $('#dirty-badge').hidden=!state.dirty;renderResults();
  }catch(error){
-  $('#data-error').hidden=false;$('#data-error').innerHTML=`<h3>${icon('info')} ${esc(error.message)}</h3><p>투자 결과를 임의로 생성하지 않았습니다. 데이터 상태를 확인해 주세요.</p>${(error.payload?.details||[]).map(x=>`<div class="error-item"><strong>${esc(x.symbol)} · ${esc(x.status)}</strong><span>${esc(x.message)}</span></div>`).join('')}<div class="error-actions"><button class="button button-white small" id="error-data">데이터 관리 열기</button><button class="button button-white small" id="error-guide">계산 가이드</button></div>`;
+  $('#data-error').hidden=false;$('#data-error').innerHTML=`<h3>${icon('info')} ${esc(window.FinUX?.explain(error.message)||error.message)}</h3><p>투자 결과를 임의로 생성하지 않았습니다. 데이터 상태를 확인해 주세요.</p>${(error.payload?.details||[]).map(x=>`<div class="error-item"><strong>${esc(x.symbol)} · ${esc(x.status)}</strong><span>${esc(x.message)}</span></div>`).join('')}<div class="error-actions"><button class="button button-white small" id="error-data">데이터 관리 열기</button><button class="button button-white small" id="error-guide">계산 가이드</button></div>`;
   $('#error-data').onclick=openData;$('#error-guide').onclick=()=>dialog('guide-dialog');
   if(!state.response)clearResults();else{state.dirty=true;$('#dirty-badge').hidden=false}
  }finally{setBusy(false)}

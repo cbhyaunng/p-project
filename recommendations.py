@@ -197,7 +197,30 @@ def saved(ident=None,owner_id=None):
         rows=con.execute('SELECT id,created,payload FROM research_runs WHERE owner_id IS ? ORDER BY created DESC',(owner_id,))
         items=[]
         for x in rows:
-            config=json.loads(x['payload']).get('config',{})
-            if config.get('mode')=='live':items.append(dict(id=x['id'],createdAt=x['created'],config=config))
-            if len(items)==30:break
+            payload=json.loads(x['payload'])
+            config=payload.get('config',{})
+            if config.get('mode')!='live':continue
+            kind=config.get('kind') or payload.get('kind')
+            syms=config.get('symbols') or ([config['symbol']] if config.get('symbol') else [h.get('symbol') for h in (config.get('holdings') or []) if isinstance(h,dict) and h.get('symbol')])
+            strategy_count=len(payload.get('results') or []) if kind in ('hub','rules','four') else (len(payload.get('cells') or []) if kind=='experiment' else None)
+            items.append(dict(
+                id=x['id'],createdAt=x['created'],kind=kind,config=config,
+                status=payload.get('status','completed'),
+                symbols=[s for s in syms if s][:6],
+                strategyCount=strategy_count,
+            ))
+            if len(items)==100:break
         return items
+
+
+def delete_saved(ident,owner_id=None):
+    if not isinstance(ident,str) or not ident.strip():
+        raise InputError('삭제할 기록 ID를 확인해 주세요.')
+    with data.LOCK,data.connection() as con:
+        ensure_research_schema(con)
+        cur=con.execute('DELETE FROM research_runs WHERE id=? AND owner_id IS ?',(ident.strip(),owner_id))
+        if cur.rowcount<1:
+            raise InputError('삭제할 저장 기록을 찾을 수 없습니다.')
+        if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='experiment_snapshots'").fetchone():
+            con.execute('DELETE FROM experiment_snapshots WHERE id=? AND owner IS ?',(ident.strip(),owner_id))
+    return dict(ok=True,id=ident.strip())

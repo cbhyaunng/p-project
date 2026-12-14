@@ -51,6 +51,49 @@ class ExperimentTests(unittest.TestCase):
         for p in reversed(self.patches):p.stop()
         self.temp.cleanup()
 
+    def test_auto_collection_shared_by_models_and_resume(self):
+        rows=documents()+[dict(documents()[0],text='FUTURE',publishedAt='2021-02-10T00:00:00Z')]
+        collected=dict(documents=rows,coverage=[],warnings=[],requestedFrom='2020-07-05',requestedTo='2021-03-31')
+        cells=[dict(data='all',length='medium',model=m) for m in ['gpt-5.4','gpt-5.4-mini']]
+        def stop(*args,**kwargs):
+            with lab._LOCK:lab._STOP.add('exp-auto')
+            return response(*args,**kwargs)
+        self.mocks[-1].side_effect=stop
+        with patch('evidence_collection.run',return_value=collected) as fetch:
+            first=lab.run(config(autoCollect=True,_runId='exp-auto',cells=cells),owner_id='alice')
+            self.assertEqual(first['status'],'paused')
+            self.mocks[-1].side_effect=response
+            out=lab.run(dict(autoCollect=True,resumeId=first['id']),owner_id='alice')
+        self.assertEqual(fetch.call_count,1)
+        self.assertEqual(fetch.call_args.args[0]['types'],['news','fundamentals'])
+        self.assertEqual(out['status'],'completed')
+        self.assertEqual(out['collection']['hash'],first['collection']['hash'])
+        calls=self.mocks[-1].call_args_list
+        self.assertEqual(calls[0].args[2],calls[3].args[2])
+        self.assertNotIn('FUTURE',str(calls[0].args[2]))
+        self.assertIn('FUTURE',str(calls[2].args[2]))
+
+    def test_automatic_price_only_and_missing_news(self):
+        with patch('evidence_collection.run',return_value=dict(documents=[],coverage=[],warnings=[],requestedFrom='',requestedTo='')) as fetch:
+            lab.run(config(autoCollect=True),owner_id='alice')
+            fetch.assert_not_called()
+            out=lab.run(config(autoCollect=True,cells=[dict(data=d,length='short') for d in ['price','news']]),owner_id='alice')
+        self.assertEqual(fetch.call_args.args[0]['types'],['news'])
+        self.assertEqual([c['status'] for c in out['cells']],['completed','insufficient'])
+        self.assertEqual(self.mocks[-1].call_count,6)
+
+    def test_start_endpoint_enforces_automatic_sources(self):
+        h=object.__new__(server.Handler);h.path='/api/experiment/start'
+        raw=json.dumps(config(documents=documents(),autoCollect=False)).encode();h.rfile=io.BytesIO(raw)
+        h.headers={'Content-Length':str(len(raw)),'X-Folio-Token':server.TOKEN,'Host':'localhost:8765','Origin':'http://localhost:8765'}
+        out=[];h.json=lambda code,body:out.append((code,body))
+        with patch('accounts.require_user',return_value={'id':'alice'}) as auth,patch('server.start_research',return_value={'job':'j'}) as job:
+            h.do_POST()
+        auth.assert_called_once_with(h.headers,write=True)
+        self.assertEqual(out[0][0],202)
+        self.assertEqual(job.call_args.args[0]['documents'],[])
+        self.assertIs(job.call_args.args[0]['autoCollect'],True)
+
     def test_estimate_and_call_limit(self):
         e=lab.estimate(config());self.assertEqual(e['maxCalls'],3)
         self.assertEqual(e['evidenceTokenBudget'],6000)
@@ -146,6 +189,11 @@ class ExperimentTests(unittest.TestCase):
         first=lab.run(config(_runId='exp-test'),owner_id='alice')
         self.assertEqual(first['status'],'paused');self.assertEqual(len(first['cells'][0]['decisions']),1)
         self.mocks[-1].side_effect=response;self.mocks[1].side_effect=AssertionError('must use frozen prices')
+        changed=lab.snapshot_load('exp-test','alice')
+        next(iter(changed['series'].values()))['bars'][0]['price']+=1
+        with patch.object(lab,'snapshot_load',return_value=changed), self.assertRaisesRegex(InputError,'변경'):
+            lab.run({'resumeId':'exp-test'},owner_id='alice')
+        self.assertEqual(self.mocks[-1].call_count,1)
         resumed=lab.run({'resumeId':'exp-test'},owner_id='alice')
         self.assertEqual(resumed['status'],'completed');self.assertEqual(self.mocks[-1].call_count,3)
         self.assertEqual(first['dataHash'],resumed['dataHash'])
@@ -195,6 +243,83 @@ class ExperimentTests(unittest.TestCase):
         out=[];h.json=lambda code,body:out.append((code,body))
         with patch('accounts.require_user',return_value={'id':'alice'}) as auth:h.do_POST()
         self.assertEqual(out[0][0],200);auth.assert_called_once_with(h.headers,write=True)
+
+    def test_multi_model_comparison_identical_input_behavior_and_disagreement(self):
+        # Different models return distinct allocations on the exact same evidence
+        call_idx = {'n': 0}
+        def model_response(model, schema, payload, task, **kwargs):
+            lab.openai_ai.record_usage({'id': 't', 'model': model, 'status': 'completed', 'usage': {
+                'input_tokens': 800, 'output_tokens': 120, 'input_tokens_details': {'cached_tokens': 0},
+                'output_tokens_details': {'reasoning_tokens': 20}}})
+            day = payload['asOf'][:10]
+            call_idx['n'] += 1
+            if model == 'gpt-5.4':
+                alloc = {'A': 60, 'B': 30, '__CASH__': 10} if day != '2021-02-01' else {'A': 20, 'B': 20, '__CASH__': 60}
+            elif model == 'gpt-5.4-mini':
+                alloc = {'A': 40, 'B': 40, '__CASH__': 20} if day != '2021-02-01' else {'A': 50, 'B': 40, '__CASH__': 10}
+            else:
+                alloc = {'A': 50, 'B': 50, '__CASH__': 0}
+            return dict(allocation=alloc, rationale=f'{model} 판단 근거 ({day})', evidenceIds=[payload['evidence'][0]['id']])
+
+        cells = [dict(model=m, data='price', length='medium') for m in ('gpt-5.4', 'gpt-5.4-mini', 'gpt-5.4-nano')]
+        with patch('openai_ai.chat', side_effect=model_response):
+            res = lab.run(config(compareMode='model', cells=cells), owner_id='alice')
+        self.assertEqual(res['status'], 'completed')
+        self.assertEqual(len(res['cells']), 3)
+        self.assertEqual(len(res['modelComparison']), 1)
+        comp = res['modelComparison'][0]
+        self.assertTrue(comp['summary']['allIdenticalInput'])
+        self.assertGreaterEqual(comp['summary']['disagreementDates'], 1)
+        self.assertGreater(comp['summary']['avgMaxWeightGap'], 0)
+        for c in res['cells']:
+            self.assertIn('behavior', c)
+            self.assertGreaterEqual(c['behavior']['avgCashWeight'], 0)
+            self.assertGreaterEqual(c['behavior']['turnover'], 0)
+        # Check group daily usage recorded in SQLite (primary vs efficient combined)
+        usage = lab.daily_usage('alice')
+        self.assertEqual(usage['groups']['primary']['calls'], 3)
+        self.assertEqual(usage['groups']['efficient']['calls'], 6)
+
+    def test_daily_budget_guard_pauses_before_exceeding_and_resumes_next_day(self):
+        # Tight budget: safe_limit=7650 allows 1st call (~6800 max), blocks 2nd call (1100 used + ~6800 > 7650)
+        cells = [dict(model='gpt-5.4', data='price', length='short')]
+        req = config(compareMode='model', cells=cells, dailyBudgets={'primary': 8500, 'efficient': 2500000}, safetyMargin=10)
+        with patch.object(lab, 'utc_day', return_value='2026-12-11'):
+            paused = lab.run(req, owner_id='alice')
+        self.assertEqual(paused['status'], 'paused')
+        self.assertEqual(paused['pauseReason'], 'daily_budget')
+        self.assertEqual(len(paused['cells'][0]['decisions']), 1)
+
+        # Day 2 (UTC date changes = KST 09:00 reset): completes 2nd call then pauses before 3rd
+        with patch.object(lab, 'utc_day', return_value='2026-12-12'):
+            day2 = lab.run({'resumeId': paused['id']}, owner_id='alice')
+        self.assertEqual(day2['status'], 'paused')
+        self.assertEqual(len(day2['cells'][0]['decisions']), 2)
+        # Day 3: completes final 3rd call without re-calling prior completed decisions
+        with patch.object(lab, 'utc_day', return_value='2026-12-13'):
+            resumed = lab.run({'resumeId': paused['id']}, owner_id='alice')
+        self.assertEqual(resumed['status'], 'completed')
+        self.assertNotIn('pauseMessage',resumed)
+        self.assertEqual(len(resumed['cells'][0]['decisions']), 3)
+
+    def test_estimate_groups_primary_and_efficient_separately(self):
+        cells = [dict(model=m, data='price', length='medium') for m in ('gpt-5.4', 'gpt-5.4-mini', 'gpt-5.4-nano')]
+        est = lab.estimate(config(compareMode='model', cells=cells, repeats=2), owner_id='alice')
+        self.assertEqual(est['groups']['primary']['calls'], 6)
+        self.assertEqual(est['groups']['efficient']['calls'], 12)
+        self.assertEqual(est['maxCalls'], 18)
+
+    def test_check_models_uses_metadata_only(self):
+        def fake_call(path, payload=None, timeout=15):
+            if path == '/models/gpt-5.4-nano':
+                raise lab.openai_ai.AIError('not accessible')
+            return {'id': path.rsplit('/', 1)[-1]}
+        with patch.object(lab.openai_ai, 'api_key', return_value='k'), patch.object(lab.openai_ai, 'call', side_effect=fake_call):
+            out = lab.openai_ai.check_models(['gpt-5.4', 'gpt-5.4-mini', 'gpt-5.4-nano'])
+        self.assertFalse(out['allAccessible'])
+        self.assertEqual([m['accessible'] for m in out['models']], [True, True, False])
+        with self.assertRaises(lab.openai_ai.AIError):
+            lab.openai_ai.check_models(['unknown-model'])
 
     def test_page_resources_and_single_shared_theme(self):
         parser=Markup();parser.feed((server.STATIC/'experiment.html').read_text())

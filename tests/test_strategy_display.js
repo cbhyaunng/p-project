@@ -183,14 +183,17 @@ test('rendering unchanged search results preserves the current strategy',()=>{
  assert.equal(changes,2);
 });
 
-test('weekly comparison uses one radio group and the lab defaults to paired models',()=>{
+test('weekly comparison uses one radio group and the lab defaults to mini for data comparisons',()=>{
  const hub=source('strategy_hub.html'),lab=source('experiment.html');
  assert.match(hub,/<h1>내 투자 전략 vs AI<\/h1>/);
  assert.match(lab,/<h1>AI 투자 실험실<\/h1>/);
  assert.equal((hub.match(/type="radio" name="tradeModel"/g)||[]).length,3);
  assert.equal((hub.match(/name="tradeModel"[^>]+checked/g)||[]).length,1);
  assert.doesNotMatch(hub,/checkbox" name="tradeModel"/);
- assert.match(lab,/name="compareMode" value="model" checked/);
+ assert.deepEqual([...hub.matchAll(/name="weeklySource" value="(\w+)"/g)].map(m=>m[1]),['fundamentals','macro','news']);
+ assert.doesNotMatch(hub,/name="weeklySource"[^>]+checked/);
+ assert.match(lab,/name="compareMode" value="data" checked/);
+ assert.match(lab,/<option value="gpt-5.4-mini" selected>/);
  assert.equal((lab.match(/type="checkbox" name="model"[^>]+checked/g)||[]).length,2);
 });
 
@@ -224,4 +227,45 @@ test('strategy dashboard cleans internal metric tags, converts tickers to Korean
  assert.match(src,/data-day-filter="sell"/);
  assert.match(src,/data-jump-day=/);
  assert.match(src,/AI 매매 체결일/);
+});
+
+test('strategy hub exposes detailed interactive guides for all nine comparison strategies',async()=>{
+ const html=source('strategy_hub.html');
+ for(const id of ['hold','sma','rsi','agent','regime','vol_target','dual','ensemble','bollinger']){
+  assert.match(html,new RegExp(`data-guide-open="${id}"`),id);
+ }
+ const {$,window}=await exampleForm('strategy_hub');
+ assert.equal(window.STRATEGY_GUIDES.length,9);
+ assert.match($('#w-guide-tabs').innerHTML,/시장 국면 전환/);
+ assert.match($('#w-guide-tabs').innerHTML,/볼린저밴드 평균회귀/);
+ assert.match($('#w-guide-body').innerHTML,/매주 판단 규칙/);
+ assert.match($('#w-guide-body').innerHTML,/고변동성 국면/);
+ $('#w-guide-all').onclick();
+ assert.equal($('#w-guide-tabs').hidden,true);
+ assert.match($('#w-guide-body').innerHTML,/변동성 타기팅.*듀얼 모멘텀.*기술적 지표 앙상블.*볼린저밴드 평균회귀/s);
+});
+
+test('weekly information pair selects three sources and restores manual selection',async()=>{
+  const nodes={},window={},events={},calls=[];
+  const $=k=>nodes[k]??={elements:{start:{value:'2025-01-01'},end:{value:'2025-04-01'}},
+    parentElement:{},setAttribute(){},addEventListener(t,fn){if(k==='#hub-form')events[t]=fn;},after(){},scrollIntoView(){}};
+  const boxes=['fundamentals','macro','news'].map(value=>({value,checked:value==='news'}));
+  const $$=key=>({
+    '[name=classic]:checked':[{value:'agent'}], '[name=tradeModel]:checked':[{value:'gpt-5.4-mini'}],
+    '[name=weeklySource]':boxes,'[name=weeklySource]:checked':boxes.filter(x=>x.checked)
+  })[key]||[];
+  vm.runInNewContext(source('weekly.js'),{window,location:{search:''},URLSearchParams});
+  window.weeklyHub({$,$$,busy:()=>false,esc:String,currentSymbols:()=>[],buildPayload:()=>({}),
+    guard:async()=>{},setBusy(){},A:{request:async(u,p)=>{calls.push(p);return {weeks:13};}}});
+  $('#w-pair').checked=true;
+  events.input({});
+  assert.ok(boxes.every(n=>n.checked && n.disabled));
+  assert.equal($('#w-run').textContent,'두 AI와 비교하기');
+  await $('#w-check').onclick();
+  assert.equal(calls[0].compareSources,true);
+  assert.deepEqual([...calls[0].sources],['fundamentals','macro','news']);
+  $('#w-pair').checked=false;
+  events.input({});
+  assert.ok(boxes.every(n=>!n.disabled));
+  assert.deepEqual(boxes.map(n=>n.checked),[false,false,true]);
 });

@@ -70,10 +70,12 @@ class Client:
     def get(self, provider, path, params, binary=False):
         if self.count >= MAX_REQUESTS:
             raise ProviderError('요청 상한에 도달해 일부 기간 수집을 생략했습니다. 기간·종목 수를 줄여 주세요.')
-        base = {'SEC': 'https://data.sec.gov/', 'DART':'https://dart.fss.or.kr/', 'Google News': 'https://news.google.com/rss/', 'Finnhub': 'https://finnhub.io/api/v1/', 'OpenDART': 'https://opendart.fss.or.kr/api/'}[provider]
+        base = {'FRED':'https://api.stlouisfed.org/', 'SEC': 'https://data.sec.gov/', 'DART':'https://dart.fss.or.kr/', 'Google News': 'https://news.google.com/rss/', 'Finnhub': 'https://finnhub.io/api/v1/', 'OpenDART': 'https://opendart.fss.or.kr/api/'}[provider]
         headers = {'User-Agent': 'Finvestige/1.0', 'Accept': 'application/json'}
         params = dict(params)
-        if provider == 'Finnhub':
+        if provider == 'FRED':
+            params['api_key'] = key('FRED_API_KEY')
+        elif provider == 'Finnhub':
             headers['X-Finnhub-Token'] = key('FINNHUB_API_KEY')
         elif provider == 'Google News':
             headers['Accept'] = 'application/rss+xml, application/xml'
@@ -231,7 +233,7 @@ def historical_news(client, symbol, name, lower, upper, slots, progress):
             break
         end = min(upper, start+timedelta(days=width)-timedelta(seconds=1))
         progress('collect', f'{name} · 과거 뉴스 조회 {count}/{windows}')
-        term = f'"{name}"' if kr else f'"{name}" stock'
+        term = f'"{name}"' if kr or symbol=='MARKET' else f'"{name}" stock'
         query = f'{term} after:{start.date()-timedelta(days=1)} before:{end.date()+timedelta(days=2)}'
         body = cached_feed(client,query,kr,locale)
         rows = sorted(headlines(body, symbol, name, start, end), key=lambda r:r['publishedAt'])
@@ -326,11 +328,13 @@ def public_reports(client,symbol,lower,upper):
     yield from fetch(client,symbol,lower,upper,publication)
 
 
-def run(raw, progress=lambda *a:None, owner_id=None, *, names=None):
+def run(raw, progress=lambda *a:None, owner_id=None, *, names=None, weekly_inputs=False):
     if not owner_id:raise InputError('로그인 후 자료를 수집하세요.')
     cfg=validate(raw);client=Client();docs=[];seen=set();warnings=[];total=0;skipped=0
     lower=datetime.combine(date.fromisoformat(cfg['start'])-timedelta(days=180),datetime.min.time(),UTC)
     upper=datetime.combine(date.fromisoformat(cfg['end']),datetime.min.time(),UTC)
+    if weekly_inputs and cfg['types']==['news']:
+        lower+=timedelta(days=173)
     korean = [s.endswith(('.KS','.KQ')) for s in cfg['symbols']]
     finnhub = key('FINNHUB_API_KEY') if not all(korean) else ''
     dart = key('DART_API_KEY') if any(korean) and 'fundamentals' in cfg['types'] else ''
@@ -374,7 +378,16 @@ def run(raw, progress=lambda *a:None, owner_id=None, *, names=None):
                                 rows=sorted(list(news_rows(rows,symbol)),key=lambda r:r['publishedAt'])
                                 if len(rows)>per_window:
                                     sampled=True
-                                    rows=[rows[i*len(rows)//per_window] for i in range(per_window)]
+                                    if weekly_inputs:
+                                        # Later headlines must not determine earlier sampling offsets.
+                                        buckets={}
+                                        for article in rows:
+                                            stamp=datetime.fromisoformat(article['publishedAt'])
+                                            bucket=(stamp.date()-cursor).days*86400+stamp.hour*3600+stamp.minute*60+stamp.second
+                                            buckets.setdefault(bucket*per_window//(31*86400),article)
+                                        rows=list(buckets.values())
+                                    else:
+                                        rows=[rows[i*len(rows)//per_window] for i in range(per_window)]
                                 collect(rows);cursor=end+timedelta(days=1)
                             if sampled:warnings.append(f'{symbol}: 자료 상한을 맞추기 위해 31일 구간별 최대 {per_window}개 기사를 시간 순서에서 균등 간격으로 선택했습니다.')
                             warnings.append(f'{symbol}: Finnhub 뉴스 보유 기간·요금제·응답 제한에 따라 누락이 있을 수 있습니다.')

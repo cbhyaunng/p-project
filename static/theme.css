@@ -6,3 +6,14 @@ body{font-family:var(--font-ui)}.site-header .brand{color:var(--ink);flex-shrink
 @media(max-width:420px){.site-header .brand{font-size:19px}.site-header .brand img{width:27px;height:27px}.site-header .header-inner{padding-left:16px;padding-right:16px}.site-header nav{font-size:11px}.site-header .header-actions{gap:5px}}
 
 .site-header nav{gap:22px}@media(max-width:1000px){.site-header nav{overflow-x:auto;justify-content:flex-start;gap:22px;min-width:0}.site-header nav a{flex-shrink:0}}
+
+/* Account defaults and page-local AI selection */
+.ai-connect{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin:14px 0 20px;font-size:13px;color:#52627a}
+.ai-connect label{display:flex;align-items:center;flex-wrap:wrap;gap:10px;font-weight:700;color:#1c314f}
+.ai-connect select{font:inherit;color:#1746ae;background:white;border:1px solid #cdd9ec;border-radius:10px;padding:9px 12px;max-width:100%;width:auto}
+.ai-methods{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr));gap:14px;margin:20px 0}
+.ai-methods>div{padding:18px;background:#f6f9ff;border:1px solid #dce6f6;border-radius:14px;overflow-wrap:anywhere}
+.ai-methods h3{font-size:17px;margin:0 0 10px}
+.ai-methods button{margin:8px 6px 0 0;font-size:13px}
+#ai-settings [role=status]{color:#1746ae;line-height:1.7;overflow-wrap:anywhere}
+#ai-settings{scroll-margin-top:90px}

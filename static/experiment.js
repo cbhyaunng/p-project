@@ -108,10 +108,18 @@
  const who=A.user().id,storageKey='finvestige-experiment-job-'+who;
  async function guard(){await A.refresh();if(A.user()?.id!==who){location.reload();throw Error('계정이 변경되었습니다.');}}
  function note(text){$('#run-panel').hidden=false;$('#experiment-status').textContent=text;}
+ function retryCell(data){
+  return data?.cells?.find(c=>c.status==='failed' && c.decisions?.at(-1)?.status==='failed');
+ }
  function pauseText(data){
   if(data.status!=='paused')return '';
+  if(data.pauseReason==='mini_ready')return 'GPT-5.4 mini로 새 실험을 준비했습니다. 기존 실험의 시세와 자료를 그대로 사용하며 모든 조건을 처음부터 판단합니다.';
   if(data.pauseReason==='user_stop')return '요청에 따라 실험을 중단했습니다. 미실행 항목부터 이어갈 수 있습니다.';
-  if(!data.pauseReason && data.cells?.some(c=>c.status==='failed'))return '실패한 조건의 사유를 확인하세요. 실패한 요청은 자동으로 다시 실행하지 않습니다.';
+  const failed=retryCell(data);
+  if(!data.pauseReason && failed){
+   const last=failed.decisions.at(-1);
+   return modes[failed.data]+' · '+last.date+' 판단 실패 — '+(last.error||failed.message||'응답 확인 실패')+' 완료한 판단은 유지됩니다. 재실행하면 실패한 날짜와 남은 판단에 추가 사용량이 발생합니다.';
+  }
   return data.pauseReason==='daily_budget'?'오늘의 분석 한도에 도달했습니다. 내일 오전 9시 이후 이어서 진행하세요.':data.pauseMessage;
  }
  function invalidate(){
@@ -125,7 +133,7 @@
   }catch(error){label.textContent=error.message;}
  }
 
- function currentCompareMode(){return $('input[name="compareMode"]:checked')?.value||'model';}
+ function currentCompareMode(){return $('input[name="compareMode"]:checked')?.value||'data';}
  function syncModeUI(){
   const m=currentCompareMode();
   const multiModel=(m==='model'||m==='advanced');
@@ -211,8 +219,9 @@
   $('#model-check-result').textContent='';
   $('#experiment-results').hidden=true;
   $('#run-panel').hidden=true;
+  $('#retry-failed').hidden=true;
   $('#resume-run').hidden=true;
-  $('#export-run').hidden=true;
+  $('#experiment-exports').hidden=true;
   showCollection();
   result=null;
   activeId=null;
@@ -241,11 +250,24 @@
   busy=value;
   $('#experiment-form').inert=value;
   $('#experiment-submit').disabled=value;
+  $('#retry-failed').disabled=value;
   $('#resume-run').disabled=value;
   $('#stop-run').hidden=!value;
   $('#stop-run').disabled=true;
  }
- function exportJSON(){if(!result)return;const url=URL.createObjectURL(new Blob([JSON.stringify(result,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='finvestige-'+result.id+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+ function exportResult(kind){
+  if(!result)return;
+  const json=kind==='json';
+  const content=json?JSON.stringify(result,(key,value)=>key==='_owner'?undefined:value,2)
+                    :ExperimentResults.experimentCsv(result,kind,{modes,lengths});
+  const type=json?'application/json;charset=utf-8':'text/csv;charset=utf-8';
+  const url=URL.createObjectURL(new Blob([content],{type}));
+  const a=document.createElement('a');
+  a.href=url;
+  a.download=json?'finvestige-'+result.id+'.json':'finvestige-'+kind+'-'+result.id+'.csv';
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+ }
 
  function showCollection(rows=[]){
   const panel=$('#collection-result');
@@ -258,7 +280,9 @@
       <td>${esc(row.source)}${row.issue?' · '+esc(row.issue):''}</td></tr>`).join('')}</tbody>
     </table></div></details>`:'';
  }
- $('#export-run').onclick=exportJSON;
+ $('#export-trades').onclick=()=>exportResult('trades');
+ $('#export-ledger').onclick=()=>exportResult('ledger');
+ $('#export-run').onclick=()=>exportResult('json');
  $('#stop-run').onclick=async()=>{if(!activeId)return;try{await guard();const r=await A.request('/api/experiment/stop',{id:activeId});note(r.message);$('#stop-run').disabled=true;}catch(e){note(e.message);}};
 
  function groupId(c){return (c.model||'gpt-5.4')+':'+c.data+':'+c.length;}
@@ -331,11 +355,17 @@
   const maps=buildMaps(data);nameMap=maps.nm;evidenceMap=maps.em;
   showCollection(data.collection?.coverage);
   if(result?.id!==data.id){selected.clear();selectedDateIdx=0;diffOnlyDates=false;}
-  result=data;activeId=data.id;$('#run-panel').hidden=false;$('#experiment-results').hidden=false;$('#export-run').hidden=false;
+  result=data;activeId=data.id;$('#run-panel').hidden=false;$('#experiment-results').hidden=false;$('#experiment-exports').hidden=false;
+  const failedCell=retryCell(data);
+  $('#retry-failed').hidden=!failedCell;
+  if(failedCell)$('#retry-failed').textContent=failedCell.decisions.at(-1).date+' 실패 지점부터 다시 실행';
+  $('#resume-run').textContent=data.pauseReason==='mini_ready'?'GPT-5.4 mini로 실험 시작':'미실행 항목 이어가기';
   $('#resume-run').hidden=!data.cells.some(c=>c.status==='pending'||c.status==='running');
   const key=$('#heat-metric')?.value||'return';
   if(!selected.size){data.summary.filter(g=>data.cells.some(c=>groupId(c)===groupId(g)&&c.result&&ExperimentResults.eligible(data,c.id))).slice(0,3).forEach(c=>selected.add(groupId(c)));}
   const uniqueModels=[...new Set(data.summary.map(g=>g.model||'gpt-5.4'))];
+  const retryCount=data.cells.reduce((n,c)=>n+(c.failedAttempts?.length||0),0);
+  const retryNote=retryCount?`<p class="field-note">재실행 전 실패 기록 ${retryCount}건을 보존했습니다. 사용량에는 실패한 요청도 포함됩니다.</p>`:'';
   const pauseHtml=pauseText(data)?`<div class="exp-budget-box warn"><strong>일시정지 안내</strong><br>${esc(pauseText(data))}</div>`:'';
   const valMap={pass:'통과',warning:'주의',fail:'실패',unverifiable:'검증 불가',not_applicable:'해당 없음',limitation:'검증 한계'};
   const val=data.validation;
@@ -346,7 +376,7 @@
   window.FinUX?.collapseForm?.($('#experiment-form'),symSummary+'  /  '+money(data.config.capital));
   $('#experiment-results').innerHTML=`<div class="er-heading"><div><h2>${esc(compareLabels[data.compareMode]||'AI 투자 실험')} 결과</h2><p>${caption}</p></div>
   <div class="er-meta">완료 ${done} / ${data.cells.length}건 · 검증 ${esc(valMap[val?.overallStatus]||'미확인')}</div></div>
-  ${pauseHtml}
+  ${pauseHtml}${retryNote}
   <div id="exp-report-root"></div><div id="exp-original">
   <section class="panel er-trend">
    <div class="er-heading"><h3>투자 성과 추이</h3><select id="er-metric" aria-label="추이 지표"><option value="nav">누적수익률</option><option value="drawdown">고점 대비 낙폭</option><option value="value">평가금액</option></select></div>
@@ -357,7 +387,7 @@
   </section>
   <details class="panel er-fold" ${done<data.cells.length?'open':''}><summary>실행 상태와 원본 수치 · ${done} / ${data.cells.length}건 완료</summary>
   <p class="field-note">검증에서 제외된 기록을 포함합니다. 적은 횟수의 결과를 일반화하기 어렵습니다.</p>
-  <section class="panel"><h3>반복별 성과·실행 상태</h3><div class="table-scroll"><table class="four-table"><thead><tr><th>모델 / 조건 / 반복</th><th>상태</th><th>수익률</th><th>MDD</th><th>샤프</th><th>평균 현금</th><th>매매·환전 비용</th><th>자료 토큰 범위</th></tr></thead><tbody>${data.cells.map(c=>{const m=c.result?.metrics,t=c.decisions.map(d=>d.evidenceTokens);return `<tr><th>${esc(c.model||'gpt-5.4')} · ${esc(modes[c.data])} · ${lengths[c.length]} / ${c.repeat}</th><td>${status[c.status]||esc(c.status)}</td><td>${pct(m?.return)}</td><td>${pct(m?.mdd)}</td><td>${m?.sharpe==null?'—':m.sharpe.toFixed(3)}</td><td>${pct(c.behavior?.avgCashWeight)}</td><td>${m?money(m.cost):'—'}</td><td>${t.length?Math.min(...t)+'–'+Math.max(...t):'—'}</td></tr>`;}).join('')}</tbody></table></div></section>
+  <section class="panel"><h3>반복별 성과·실행 상태</h3><div class="table-scroll"><table class="four-table"><thead><tr><th>모델 / 조건 / 반복</th><th>상태</th><th>수익률</th><th>MDD</th><th>샤프</th><th>평균 현금</th><th>매매·환전 비용</th><th>자료 토큰 범위</th></tr></thead><tbody>${data.cells.map(c=>{const m=c.result?.metrics,t=c.decisions.map(d=>d.evidenceTokens);return `<tr><th>${esc(c.model||'gpt-5.4')} · ${esc(modes[c.data])} · ${lengths[c.length]} / ${c.repeat}</th><td>${status[c.status]||esc(c.status)}${c.message?'<br><small>'+esc(c.message)+'</small>':''}</td><td>${pct(m?.return)}</td><td>${pct(m?.mdd)}</td><td>${m?.sharpe==null?'—':m.sharpe.toFixed(3)}</td><td>${pct(c.behavior?.avgCashWeight)}</td><td>${m?money(m.cost):'—'}</td><td>${t.length?Math.min(...t)+'–'+Math.max(...t):'—'}</td></tr>`;}).join('')}</tbody></table></div></section>
   <section class="panel"><h3>모델 · 조건별 투자 성과 · 투자 행동 · 운영 효율</h3><div class="table-scroll"><table class="four-table"><thead><tr><th>모델 / 조건</th><th>완료/전체</th><th>수익률 평균</th><th>MDD 평균</th><th>샤프 평균</th><th>최종 자산</th><th>평균 현금 비중</th><th>거래 횟수</th><th>회전율</th><th>평균 응답</th><th>실패율</th></tr></thead><tbody>${data.summary.map(g=>`<tr><th><button type="button" class="text-link" data-cell="${esc(groupId(g))}">${esc(g.model||'gpt-5.4')} · ${esc(modes[g.data])} · ${lengths[g.length]}</button></th><td>${g.completed}/${g.total}${g.failed?' (실패 '+g.failed+')':''}${g.insufficient?' (부족 '+g.insufficient+')':''}</td><td>${pctHtml(g.stats.return?.mean)}${g.stats.return?.sd!=null?' ±'+pct(g.stats.return.sd):''}</td><td>${pctHtml(g.stats.mdd?.mean)}</td><td>${g.stats.sharpe?.mean==null?'—':g.stats.sharpe.mean.toFixed(3)}</td><td>${money(g.stats.final?.mean)}</td><td>${pct(g.stats.avgCashWeight?.mean)}</td><td>${g.stats.trades?.mean==null?'—':g.stats.trades.mean.toFixed(1)+'건'}</td><td>${g.stats.turnover?.mean==null?'—':g.stats.turnover.mean.toFixed(2)+'x'}</td><td>${g.seconds==null?'—':g.seconds.toFixed(1)+'초'}</td><td>${g.failureRate==null?'—':pct(g.failureRate)}</td></tr>`).join('')}</tbody></table></div></section>
   </details>
   ${valHtml?'<details class="panel er-fold"><summary>계산 검증 · '+esc(valMap[val.overallStatus])+'</summary>'+valHtml+'</details>':''}
@@ -461,7 +491,7 @@
       ${d.answer?`<div class="exp-pill-row">${renderAllocPills(d.answer.allocation)}</div>
       <div class="exp-rationale-box">${renderBullets(d.answer.rationale)}</div>
       <div class="exp-cite-row"><span class="exp-cite-title">참고 자료</span>${renderCiteBadges(d.answer.evidenceIds)}</div>`:`<p class="field-note">${esc(d.error||'응답 수신 여부를 확인할 수 없습니다.')}</p>`}
-      <p class="exp-tech-meta">입력 ${d.usage?.inputTokens!=null?d.usage.inputTokens.toLocaleString('ko-KR'):'—'} · 출력 ${d.usage?.outputTokens!=null?d.usage.outputTokens.toLocaleString('ko-KR'):'—'} 토큰 · ${(d.seconds||0).toFixed(1)}초 · 입력 해시 <code>${esc((d.evidenceHash||'').slice(0,12))}</code></p>
+      <p class="exp-tech-meta">${d.connection==='plus'?'ChatGPT 구독':d.connection==='api'?'OpenAI API':'연결 기록 없음'} · 입력 ${d.usage?.inputTokens!=null?d.usage.inputTokens.toLocaleString('ko-KR'):'—'} · 출력 ${d.usage?.outputTokens!=null?d.usage.outputTokens.toLocaleString('ko-KR'):'—'} 토큰 · ${(d.seconds||0).toFixed(1)}초 · 입력 해시 <code>${esc((d.evidenceHash||'').slice(0,12))}</code></p>
       <details data-evidence="${esc(c.id)}|${index}"><summary>실제 전달 자료·출처 보기</summary><div class="evidence-content"></div></details>
      </div></details>`;
    }).join('')}
@@ -513,8 +543,10 @@
   note('실험 데이터를 준비합니다.');
   window.FinUX?.job({status:'running',stage:'data',progress:8});
   $('#run-panel').scrollIntoView({block:'nearest'});
-  if(!raw.resumeId){showCollection();$('#experiment-results').hidden=true;$('#export-run').hidden=true;$('#resume-run').hidden=true;}
-  try{await guard();const job=await A.request('/api/experiment/start',raw);try{sessionStorage.setItem(storageKey,job.job);}catch{}await poll(job.job);}
+  if(!raw.resumeId){$('#retry-failed').hidden=true;showCollection();$('#experiment-results').hidden=true;$('#experiment-exports').hidden=true;$('#resume-run').hidden=true;}
+  try{await guard();
+   if(raw.retryFailed && !(await A.request('/api/health')).experimentRetry)throw Error('재실행 기능을 적용하려면 서버를 재시작하고 새로고침하세요.');
+   const job=await A.request('/api/experiment/start',raw);try{sessionStorage.setItem(storageKey,job.job);}catch{}await poll(job.job);}
   catch(e){note(e.status===404?'서버를 다시 시작하고 페이지를 새로고침하세요.':e.message);}finally{window.FinUX?.job(null);setBusy(false);}
  }
  $('#experiment-form').onsubmit=async e=>{
@@ -525,6 +557,14 @@
    if(!raw.cells.length)throw Error('비교할 조건을 하나 이상 선택하세요.');
    activeId=null;selected.clear();await start(raw);
   }catch(error){note(error.message);}
+ };
+ $('#retry-failed').onclick=async()=>{
+  const c=retryCell(result);
+  if(!c||busy)return;
+  const last=c.decisions.at(-1);
+  const count=result.cells.reduce((sum,v)=>sum+((v===c||v.status==='pending')?Math.max(0,result.config.dates.length-v.decisions.length):0),1);
+  if(!window.confirm(last.date+'부터 최대 '+count+'회 추가로 AI 판단을 요청합니다. 완료된 판단은 유지하며 선택한 연결에 따라 요금이 발생할 수 있습니다. 진행할까요?'))return;
+  await start({kind:'experiment',resumeId:result.id,retryFailed:{cellId:c.id,date:last.date,attempt:c.failedAttempts?.length||0}});
  };
  $('#resume-run').onclick=async()=>{if(result)await start({kind:'experiment',resumeId:result.id});};
  try{

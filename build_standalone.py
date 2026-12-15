@@ -5,6 +5,7 @@ import base64
 BASE=Path(__file__).resolve().parent
 
 def inline_service(html):
+    html=html.replace('<script src="/ai-connection.js" defer></script>','')
     css=(BASE/'static/service.css').read_text()
     js=(BASE/'static/service.js').read_text().replace('</script','<\\/script')
     html='\n'.join(line.rstrip() for line in html.replace('<script src="/service.js" defer></script>','').split('\n'))

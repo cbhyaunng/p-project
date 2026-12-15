@@ -34,7 +34,8 @@ function config(){const c=Object.fromEntries(fields.map(k=>[k,$('#'+k).value]));
 async function api(path,body){
  if(!state.connected&&path!='/api/health')throw Error('로컬 서버가 연결되지 않았습니다. start.command 또는 python3 server.py로 실행한 주소에서 열어 주세요.');
  if(path==='/api/recommend'||path.startsWith('/api/research/saved')||path.startsWith('/api/jobs/'))await verifyAccount();
- const response=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json','X-Folio-Token':state.token,'X-CSRF-Token':state.csrf},body:JSON.stringify(body)}:{});
+ const aiHeaders=await window.FinAI?.headers(path,body)||{};
+ const response=await fetch(path,body?{method:'POST',headers:{...aiHeaders,'Content-Type':'application/json','X-Folio-Token':state.token,'X-CSRF-Token':state.csrf},body:JSON.stringify(body)}:{headers:aiHeaders});
  let obj;try{obj=await response.json()}catch{throw Error('서버 응답을 읽을 수 없습니다. Python 서버에서 실행 중인지 확인해 주세요.')}
  if(!response.ok)throw Error(window.FinUX?.explain(obj.error,response.status)||obj.error||'요청을 완료하지 못했습니다.');return obj;
 }
@@ -50,7 +51,7 @@ function showError(message){$('#form-error').hidden=false;$('#form-error').textC
 function presetPeriod(){const months=checked('horizon');const y=2026-Math.ceil(months/12);$('#start').value=months===6?'2025-07-01':`${y}-01-01`;$('#end').value='2025-12-31';const start=new Date($('#start').value+'T00:00:00Z');$('#trainEnd').value=new Date(start-86400000).toISOString().slice(0,10);$('#trainStart').value=`${start.getUTCFullYear()-5}-01-01`;toast('계획 투자기간에 맞는 과거 구간을 제안했어요. 분석 설정에서 변경할 수 있어요.');markDirty()}
 async function refreshAI(check=false){
  const b=$('#refresh-ai');b.disabled=true;
- $('#ai-status').textContent=check?'OpenAI 연결과 모델 접근 권한을 확인하고 있습니다.':'API 키 설정을 확인하고 있습니다.';
+ $('#ai-status').textContent=check?'OpenAI 연결과 모델 접근 권한을 확인하고 있습니다.':'선택한 AI 연결을 확인하고 있습니다.';
  try{state.ai=await api('/api/ai/status');if(check)state.ai=await api('/api/ai/check',{});}
  catch(e){state.ai={...state.ai,connected:false,message:e.message};}
  state.model='gpt-5.4';$('#ai-model').value=state.model;
@@ -59,7 +60,7 @@ async function refreshAI(check=false){
  $('#ai-dot').classList.toggle('connected',!!state.ai.connected);
  $('#model-inline').textContent=state.ai.configured
   ?'GPT-5.4 · 설문 조건과 후보·평가 요약 지표를 전송합니다.'
-  :'API 키가 설정되지 않았어요. AI 설정을 확인하거나 규칙 기반 백테스트를 선택하세요.';
+  :'AI 연결이 설정되지 않았어요. AI 설정을 확인하거나 규칙 기반 백테스트를 선택하세요.';
  b.disabled=false;
 }
 function busy(value){state.busy=value;$('#survey').inert=value;if(value)open('progress-dialog');else $('#progress-dialog').close()}

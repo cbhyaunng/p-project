@@ -8,8 +8,9 @@
   const signal=()=>listeners.forEach(fn=>fn());
   function note(message){const e=$('#storage-notice');if(e){e.hidden=false;e.textContent=message;}}
   async function request(path,body,csrf=auth.csrf){
+    const aiHeaders=await window.FinAI?.headers(path,body)||{};
     let response,result;
-    try {response=await fetch(path,{method:body?'POST':'GET',credentials:'same-origin',headers:body?{'Content-Type':'application/json','X-Folio-Token':auth.token||'','X-CSRF-Token':csrf||''}:{},body:body?JSON.stringify(body):undefined});
+    try {response=await fetch(path,{method:body?'POST':'GET',credentials:'same-origin',headers:body?{...aiHeaders,'Content-Type':'application/json','X-Folio-Token':auth.token||'','X-CSRF-Token':csrf||''}:aiHeaders,body:body?JSON.stringify(body):undefined});
     result=await response.json();}
     catch(error){
       if(path.startsWith('/api/jobs/')||path==='/api/auth/status')window.FinUX?.job(null);
@@ -89,9 +90,10 @@
 
     target.innerHTML=`<div class="account-heading"><div><h1>${esc(auth.user.name)}님의 분석 기록</h1><p>${esc(auth.user.email)}</p></div><button class="button secondary" id="logout-account">로그아웃</button></div>
     ${loadError?`<p class="result-warning">계정 기록을 불러오지 못했습니다. ${esc(loadError)} <button class="text-link" id="retry-account">다시 불러오기</button></p>`:''}
-    <section class="account-card"><h2>저장한 분석</h2><p>로그인 후 실행한 분석 기록만 표시합니다.</p><div id="account-research">불러오는 중…</div><a class="text-link" href="/strategy-hub">내 투자 전략 vs AI 열기</a></section>`;
+    <section class="account-card" id="ai-settings"></section><section class="account-card"><h2>저장한 분석</h2><p>로그인 후 실행한 분석 기록만 표시합니다.</p><div id="account-research">불러오는 중…</div><a class="text-link" href="/strategy-hub">내 투자 전략 vs AI 열기</a></section>`;
     $('#logout-account').onclick=async()=>{try{await logout();}catch(e){note('로그아웃하지 못했습니다. '+e.message);}};
     if($('#retry-account'))$('#retry-account').onclick=async()=>{try{await refresh();signal();}catch(e){note(e.message);}};
+    window.FinAI?.mount($('#ai-settings'));
     const identity=auth.user.id;
     const KIND_FILTERS=[['all','전체'],['hub','내 투자 전략 vs AI'],['portfolio','포트폴리오 진단'],['stock','종목 분석'],['experiment','AI 투자 실험실']];
     const STATUS_MAP={completed:'완료',paused:'일시정지',partial:'부분 완료',failed:'실패',running:'진행 중'};

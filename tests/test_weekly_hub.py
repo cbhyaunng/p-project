@@ -38,6 +38,108 @@ class Weekly(unittest.TestCase):
             return dict(action='TARGET',targets=[dict(symbol=s,pct=100 if s=='A' else 0) for s in [*self.cfg['symbols'],'cash']],reason='매수',refs=['A'])
         return dict(action='HOLD',targets=[],reason='관망',refs=['B'])
 
+    def test_three_sources_reach_weekly_model_only_after_publication(self):
+        self.cfg.update(end='2021-04-01',sources=['macro','news','fundamentals'])
+        def provider(raw,*args,**kwargs):
+            w.context.sources.validate(raw)
+            kind=raw['types'][0]
+            text='headline' if kind=='news' else '{"source":"DART","accounts":[["매출",123]]}'
+            return dict(documents=[dict(symbol='A',publishedAt='2021-01-05T12:00:00+00:00',
+                        type=kind,url='https://example.org/',text=text)],warnings=[],coverage=[])
+        self.enterContext(patch.object(w.context,'_recent',{}))
+        self.enterContext(patch.object(w.context.sources,'run',side_effect=provider))
+        self.enterContext(patch.object(w.context.sources,'historical_news',return_value=[]))
+        self.enterContext(patch.object(w.context,'macro_history',return_value={'VIX':[(date(2021,1,5),date(2021,1,6),date.max,22,'source',8)]}))
+        done=w.run(self.cfg,owner_id='a')
+        self.assertEqual(done['status'],'completed',done.get('notice'))
+        for key in self.cfg['sources']:
+            self.assertNotIn(key,self.calls[0][1]['evidence'])
+            self.assertIn(key,self.calls[1][1]['evidence'])
+        self.assertNotIn('news',self.calls[2][1]['evidence'])
+        self.assertNotIn('headline',str(self.calls[-1]))
+        self.assertIn('news',done['research']['weekly']['2021-01-08'])
+
+    def test_optional_evidence_cache_and_resume(self):
+        self.enterContext(patch.object(w.context,'_recent',{}))
+        self.cfg.update(end='2021-04-01',sources=['macro'])
+        with patch.object(w.context,'macro_history',return_value={'VIX':[(date(2020,12,31),date(2021,1,1),date.max,22,'source',8)]}) as fetch:
+            paused=w.run(dict(self.cfg,budget=0),owner_id='a')
+            self.assertEqual(paused['status'],'paused')
+            done=w.run(dict(resumeId=paused['id'],retry=True,budget=1),owner_id='a')
+            self.assertEqual(done['status'],'completed',done.get('notice'))
+            self.assertEqual(fetch.call_count,1)
+            self.assertIn('macro',self.calls[0][1]['evidence'])
+            self.assertNotIn('macro',self.calls[2][1]['evidence'])
+            self.calls.clear()
+            w.run(self.cfg,owner_id='a')
+            self.assertEqual(len(self.calls),1)
+            self.calls.clear()
+            w.run(dict(self.cfg,sources=[]),owner_id='a')
+            self.assertNotIn('requestedSources',self.calls[0][1])
+            self.assertGreater(len(self.calls),1)
+            w.run(dict(self.cfg,preview=True),owner_id='a')
+            self.assertEqual(fetch.call_count,1)
+
+    def test_pair_inputs_accounts_resume_and_report(self):
+        import strategy_analytics
+        self.cfg.update(end='2021-04-01',compareSources=True,choices=['agent'])
+        seen=[]
+        def collect(cfg,days,*_):
+            self.assertEqual(cfg['sources'],list(w.context.KINDS))
+            return dict(weekly={str(d):{k:{'x':1} for k in cfg['sources']} for d in days},warnings=[])
+        fetch=self.enterContext(patch.object(w.context,'collect',side_effect=collect))
+        def answer(model,schema,payload,task,**kwargs):
+            if 'utc' not in payload:
+                return self.answer(model,schema,payload,w.REPORT_TASK,**kwargs)
+            expanded='requestedSources' in payload
+            self.assertEqual(model,'gpt-5.4-mini')
+            self.assertEqual(set(payload['evidence']) & set(w.context.KINDS),set(w.context.KINDS) if expanded else set())
+            seen.append((expanded,payload['utc'],task))
+            if expanded and payload['utc']=='2021-01-08' and seen.count(seen[-1])==1:
+                raise w.ai.AIError('timeout')
+            if payload['utc']=='2021-01-01':
+                self.assertIsNone(payload['lastFill'])
+                self.assertEqual(payload['evidence']['cashPct'],100)
+            else:
+                self.assertEqual(payload['lastFill']['symbol'],'B' if expanded else 'A')
+            w.ai.record_usage(dict(usage=dict(input_tokens=600,output_tokens=300)))
+            weights={s:0 for s in [*self.cfg['symbols'],'cash']}
+            weights['B' if expanded else 'A']=100
+            return dict(plan=dict(action='TARGET',weights=weights),reason='확장' if expanded else '기본',refs=['news' if expanded else 'A'])
+        self.chat.side_effect=answer
+        paused=w.run(self.cfg,owner_id='a')
+        self.assertEqual(paused['status'],'paused')
+        self.assertEqual(paused['activeVariant'],'확장 AI')
+        result=w.run(dict(resumeId=paused['id'],retry=True,budget=1),owner_id='a')
+        self.assertEqual(result['status'],'completed',result.get('notice'))
+        self.assertEqual(len(set(r[2] for r in seen)),1)
+        self.assertEqual(fetch.call_count,1)
+        self.assertEqual(sum(d=='2021-01-01' for _,d,_ in seen),2)
+        agents=result['results'][-2:]
+        self.assertEqual([r['label'] for r in agents],w.PAIR)
+        self.assertEqual([r['trades'][0]['symbol'] for r in agents],['A','B'])
+        self.assertEqual(result['comparison']['sourceComparison']['suppliedWeeks']['news'],13)
+        view=strategy_analytics.enrich_hub_result(result,owner_id='a')
+        self.assertFalse(view['validation']['blockedStrategyIds'])
+        ai=view['analytics']['aiComparison']
+        self.assertEqual(ai['agreement'][0]['validWeeks'],13)
+        weekly=ai['weekly']['2021-01-01']['models']
+        self.assertEqual([weekly[m]['reason'] for m in w.PAIR],['기본','확장'])
+        self.assertEqual([weekly[m]['fills'][0]['symbol'] for m in w.PAIR],['A','B'])
+        seen.clear()
+        w.run(self.cfg,owner_id='a')
+        self.assertFalse(seen)
+
+    def test_pair_missing_and_preview(self):
+        self.cfg.update(end='2021-04-01',compareSources=True)
+        with patch.object(w.context,'collect',return_value=dict(weekly={'2021-01-01':{}},warnings=[])) as fetch:
+            w.run(dict(self.cfg,preview=True),owner_id='a')
+            fetch.assert_not_called()
+            result=w.run(self.cfg,owner_id='a')
+            self.assertEqual(result['status'],'paused')
+            self.assertIn('추가 자료',result['notice'])
+            self.assertFalse(self.calls)
+
     def test_weekly(self):
         result=w.run(self.cfg,owner_id='a')
         self.assertEqual(result['status'],'completed',result.get('notice'))
@@ -53,6 +155,29 @@ class Weekly(unittest.TestCase):
             w.recommendations.saved(result['id'],'b')
         self.assertEqual(w.run(dict(self.cfg,budget=0),owner_id='b')['status'],'paused')
         self.assertEqual(len(self.calls),54)
+
+    def test_new_rules_save_and_reload_without_ai(self):
+        ids=list(w.strategies.LABELS)
+        result=w.run(dict(self.cfg,choices=ids,preview=True),owner_id='a')
+        self.assertEqual(result['status'],'completed',result.get('notice'))
+        saved=w.recommendations.saved(result['id'],'a')
+        self.assertEqual([row['id'] for row in saved['results']],['user',*ids])
+        for row in saved['results'][1:]:
+            self.assertTrue(row['signals'])
+            for sig in row['signals']:
+                self.assertLessEqual(sum(sig['weights'].values()),1+1e-8)
+                self.assertTrue(all(v>=0 for v in sig['weights'].values()))
+            self.assertIn('목표 현금',row['signals'][0]['reason'])
+        self.chat.assert_not_called()
+
+    def test_all_strategies_with_agent(self):
+        self.cfg.update(end='2021-04-01',choices=[*self.cfg['choices'],*w.strategies.LABELS])
+        result=w.run(self.cfg,owner_id='a')
+        self.assertEqual(result['status'],'completed',result.get('notice'))
+        self.assertEqual(len(result['results']),10)
+        self.assertEqual(len(result['comparison']['accounts']),10)
+        self.assertNotIn('macdGap',str(self.calls[0]))
+        self.assertIn('report',result)
 
     def test_preview(self):
         out=w.run(dict(self.cfg,preview=True),owner_id='a')

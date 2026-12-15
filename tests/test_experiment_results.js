@@ -110,3 +110,31 @@ test('strategy tab prepares ranked bar, scatter and multi-model heatmap datasets
  assert.match(html,/er-hm-table/);
  assert.match(html,/er-hm-best/);
 });
+
+test('cost includes each failed attempt once after recovery',()=>{
+ const d={usage:{records:[{inputTokens:1000,cachedInputTokens:0,outputTokens:100,usageAvailable:true}]}};
+ const c={model:'gpt-5.4-mini',decisions:[d,d],failedAttempts:[d]};
+ assert.equal(report.usage(c).tokens,3300);
+ assert.ok(Math.abs(report.usage(c).usd-.0036)<1e-10);
+});
+
+test('CSV exports all completed conditions and baselines with matching dated reasons',()=>{
+ const trade={signalAt:'2025-01-01T00:00:00Z',date:'2025-01-02T21:01:00Z',symbol:'AAPL',name:'A, "B"',side:'매도',feeKRW:0};
+ const point={date:'2025-01-02',value:9500,units:{AAPL:0},weights:{AAPL:0},drawdown:-.05};
+ const cell={id:'one',model:'gpt-5.4-mini',data:'price',length:'short',repeat:2,status:'completed',
+  result:{trades:[trade],points:[point]},decisions:[{date:'2025-01-01',answer:{allocation:{AAPL:0},rationale:'=수식, "주의"\n매도',evidenceIds:['price:AAPL']}}]};
+ const data={id:'exp-csv',config:{symbols:['AAPL']},cells:[cell,{...cell,id:'failed',status:'failed'}],
+  baselines:[{id:'hold',label:'매수 후 보유',trades:[],points:[point]}]};
+ const labels={modes:{price:'주가'},lengths:{short:'짧음'}};
+ const trades=report.experimentCsv(data,'trades',labels);
+ assert.ok(trades.startsWith('\ufeff실험 ID'));
+ assert.ok(trades.includes('주가,짧음,2'));
+ assert.ok(trades.includes('"A, ""B"""'));
+ assert.ok(trades.includes(',0,"\'=수식, ""주의""\n매도",price:AAPL'));
+ assert.ok(!trades.includes('failed'));
+ const ledger=report.experimentCsv(data,'ledger',labels).split('\r\n');
+ assert.equal(ledger.length,3);
+ assert.ok(ledger[0].endsWith('AAPL_수량,AAPL_비중(%)'));
+ assert.ok(ledger[1].endsWith(',-5,0,0'));
+ assert.ok(ledger[2].includes('base:hold,매수 후 보유'));
+});

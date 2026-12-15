@@ -1,4 +1,5 @@
 """Direct OpenAI portfolio reviewers. Legacy CLI reports retain their original provenance."""
+from contextvars import copy_context
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import copy
 import json
@@ -89,7 +90,7 @@ def schema_for(v):
 
 def status():
     try:
-        ai.api_key()
+        ai.credential()
         return dict(ready=True, issues=[], engine=ENGINE)
     except ai.AIError as e:
         return dict(ready=False, issues=[str(e)], engine=ENGINE)
@@ -193,7 +194,7 @@ def review(v,q,conditions,inputs,progress,prior=None):
     if pending:
         progress('agents',f'전문 분석 {len(pending)}개를 병렬로 실행합니다.')
         with ThreadPoolExecutor(max_workers=4) as pool:
-            jobs=[pool.submit(call,k,inputs[k],v) for k in pending]
+            jobs=[pool.submit(copy_context().run,call,k,inputs[k],v) for k in pending]
             for i,future in enumerate(as_completed(jobs),1):
                 row=future.result()
                 rows[row['role']]=row

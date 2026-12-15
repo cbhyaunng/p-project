@@ -73,7 +73,7 @@
     }
     const rows = data.results || [];
     const totalRows = data.config.weekly
-      ? 1 + data.config.choices.filter(c => c !== 'agent').length + (data.config.choices.includes('agent') && !data.config.preview ? data.config.tradeModels?.length || 1 : 0)
+      ? 1 + data.config.choices.filter(c => c !== 'agent').length + (data.config.choices.includes('agent') && !data.config.preview ? data.config.aiVariants?.length || data.config.tradeModels?.length || 1 : 0)
       : rows.length;
     const okRows = rows.filter(r => r.status === 'completed');
     const failCount = rows.filter(r => r.status === 'failed').length;

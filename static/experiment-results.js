@@ -63,7 +63,7 @@ const ExperimentResults = (() => {
   const rate=rates[c.model];
   if(!rate || !c.decisions?.length)return null;
   let tokens=0,usd=0;
-  for(const d of c.decisions){
+  for(const d of [...(c.failedAttempts||[]),...c.decisions]){
    const records=d.usage?.records;
    if(!records?.length)return null;
    for(const r of records){
@@ -357,7 +357,9 @@ const ExperimentResults = (() => {
    '<label class="exp-fx">환산 환율 (원/USD) <input type="number" min="1" max="100000" value="1500" step="any" required></label><div class="exp-cost-body"></div>'+
    '<details><summary>적용 단가 · 100만 토큰당 USD</summary>'+table(['모델','일반 입력','캐시 입력','출력'],Object.entries(rates).map(([m,r])=>[m,...r]))+'</details>');
   const tabs=titles.map((title,i)=>'<button type="button" role="tab" id="ert-'+i+'" aria-controls="erp-'+i+'">'+title+'</button>').join('');
-  root.innerHTML=(legacy?'<p class="exp-budget-box warn">구버전 기록 · 원장 검증 불가. 아래 값은 저장된 수치로 계산한 참고용이며 순위에서 제외합니다.</p>':'')+'<div class="exp-report-tabs" role="tablist" aria-label="실험 결과">'+tabs+'</div>'+
+  const methods=new Set((data.cells||[]).flatMap(c=>(c.decisions||[]).map(d=>d.connection||'unknown')));
+  const billing=methods.has('plus')?'<p class="exp-budget-box">ChatGPT 구독'+(methods.size>1?' 및 다른 연결':'')+'으로 실행했습니다. 금액과 비용 차감 수익률은 API 단가로 비교한 추정치이며 실제 청구액과 다릅니다.</p>':'';
+  root.innerHTML=billing+(legacy?'<p class="exp-budget-box warn">구버전 기록 · 원장 검증 불가. 아래 값은 저장된 수치로 계산한 참고용이며 순위에서 제외합니다.</p>':'')+'<div class="exp-report-tabs" role="tablist" aria-label="실험 결과">'+tabs+'</div>'+
    [summary,strategy,info,costPanel,behavior,market].map((html,i)=>'<div role="tabpanel" tabindex="0" id="erp-'+i+'" aria-labelledby="ert-'+i+'">'+html+'</div>').join('');
   const fx=root.querySelector('.exp-fx input');
   function costs(){
@@ -614,6 +616,54 @@ const ExperimentResults = (() => {
   });
   select(0);
  }
- return {mount,bars,eligible,usage,consistency,regimes,sameInput,breakEven,buildStrategyChartData};
+ // Quote delimiters and line breaks, and keep untrusted labels and AI text
+ // from being interpreted as spreadsheet formulas. Numeric losses stay numeric.
+ function csvField(value){
+  let text=String(value??'');
+  if(typeof value==='string' && /^\s*[=+@-]/.test(text))text="'"+text;
+  return /[",\r\n]/.test(text)?'"'+text.replace(/"/g,'""')+'"':text;
+ }
+ function experimentCsv(data,kind,{modes,lengths}){
+  if(!['trades','ledger'].includes(kind))throw Error('지원하지 않는 내보내기 형식입니다.');
+  const symbols=data.config.symbols||[];
+  const header=['실험 ID','전략 ID','전략명','모델','입력 정보','입력 길이','반복 번호','검증 상태'];
+  if(kind==='trades'){
+   header.push('종목','종목명','구분','판단시각(UTC)','체결시각(UTC)','체결가격','통화','수량','거래금액(원)','환율',
+    '수수료(원)','환전비용(원)','목표비중(%)','판단근거','근거 ID','계좌 ID','주문 ID','신호 ID');
+  }else{
+   header.push('날짜(UTC)','총평가액(원)','원화현금(원)','달러현금(USD)','환율','총현금(원)','외부납입(원)','누적납입(원)','TWR지수','낙폭(%)');
+   for(const s of symbols)header.push(s+'_수량',s+'_비중(%)');
+  }
+  const lines=[header.map(csvField).join(',')];
+  function add(run,cell){
+   const id=cell?cell.id:'base:'+run.id;
+   const model=cell?(cell.model||data.model||'gpt-5.4'):'';
+   const mode=cell?(modes[cell.data]||cell.data):'';
+   const length=cell?(lengths[cell.length]||cell.length):'';
+   const label=cell?[model,mode,length,'#'+cell.repeat].join(' · '):run.label;
+   const common=[data.id,id,label,model,mode,length,cell?.repeat,data.validation?.strategyVerdicts?.[id]?.status||'미검증'];
+   const append=values=>lines.push([...common,...values].map(csvField).join(','));
+   if(kind==='trades'){
+    const decisions=new Map((cell?.decisions||[]).map(d=>[d.date,d.answer]));
+    const signals=new Map((run.signals||[]).map(s=>[s.signalId,s]));
+    for(const t of run.trades||[]){
+     const answer=decisions.get(t.signalAt?.slice(0,10));
+     append([t.symbol,t.name,t.side,t.signalAt,t.date,t.price,t.currency,t.units,t.amountKRW,t.fx,t.feeKRW,t.fxFeeKRW,
+      answer?.allocation?.[t.symbol],answer?.rationale||signals.get(t.signalId)?.reason||t.reason,
+      answer?.evidenceIds?.join(' | '),t.accountId,t.orderId,t.signalId]);
+    }
+   }else{
+    for(const p of run.points||[]){
+     const values=[p.date,p.value,p.cashKRW,p.cashUSD,p.fx,p.cash,p.flow,p.contributed,p.nav,num(p.drawdown)?p.drawdown*100:null];
+     for(const s of symbols)values.push(p.units?.[s],p.weights?.[s]);
+     append(values);
+    }
+   }
+  }
+  for(const c of data.cells||[])if(c.status==='completed'&&c.result)add(c.result,c);
+  for(const b of data.baselines||[])add(b,null);
+  return '\uFEFF'+lines.join('\r\n');
+ }
+ return {mount,bars,eligible,experimentCsv,usage,consistency,regimes,sameInput,breakEven,buildStrategyChartData};
 })();
 if(typeof module!=='undefined')module.exports=ExperimentResults;

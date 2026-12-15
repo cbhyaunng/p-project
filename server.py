@@ -38,6 +38,8 @@ import strategy_analytics
 import portfolio_diagnosis
 import portfolio_agents
 import openai_ai
+import ai_connection as connections
+from contextvars import copy_context
 import backtest_review
 import accounts
 import validation
@@ -114,13 +116,14 @@ def start_research(raw,owner_id=None):
         except Exception:
             logger.exception('Research failed')
             with JOB_LOCK:JOBS[ident].update(status='error',error='분석 중 오류가 발생했습니다. 서버 로그와 입력 조건을 확인해 주세요.')
-    threading.Thread(target=worker,daemon=True).start()
+    threading.Thread(target=partial(copy_context().run,worker),daemon=True).start()
     return {'job':ident, **({'runId':raw['_runId']} if runner is weekly_hub else {})}
 
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,fmt,*args):
-        logger.info(fmt,*args)
+        if not getattr(self,'path','').startswith('/auth/callback'):
+            logger.info(fmt,*args)
 
     def send_bytes(self,status,body,mime='application/json; charset=utf-8'):
         self.send_response(status)
@@ -143,11 +146,29 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url=urlparse(self.path);q=parse_qs(url.query)
         try:
+            if url.path=='/auth/callback':
+                if self.headers.get('Host') != '127.0.0.1:'+str(self.server.server_port):
+                    raise InputError('로컬 콜백 주소를 확인하세요.')
+                target=connections.callback(q)
+                self.send_response(303)
+                self.send_header('Cache-Control','no-store')
+                self.send_header('Referrer-Policy','no-referrer')
+                self.send_header('Location',target)
+                self.end_headers()
+                return
+            if url.path=='/api/ai/connections':
+                user=accounts.require_user(self.headers)
+                connections.select(user['id'],'api')
+                self.json(200,dict(connections.info(user['id']),api=openai_ai.status()['configured']))
+                return
+            if url.path in ('/api/ai/status','/api/portfolio/status'):
+                user=accounts.session(self.headers)
+                connections.select(user and user['id'],self.headers.get('X-AI-Mode'))
             if url.path=='/api/auth/status':
                 result,cookies=accounts.status(self.headers);self.response_cookies=cookies
                 self.json(200,{**result,'token':TOKEN});return
             if url.path=='/api/health':
-                self.json(200,{'ok':True,'token':TOKEN,'version':'2.1','weeklyTradeSchema':2,'weeklyModels':list(weekly_hub.ai.EXPERIMENT_MODELS),'weeklyTradeOutputLimit':weekly_hub.MODELS['trade'][1],'catalog':data.catalog_status()});return
+                self.json(200,{'ok':True,'token':TOKEN,'version':'2.1','weeklyTradeSchema':2,'weeklySources':True,'weeklyPair':True,'experimentRetry':True,'weeklyModels':list(weekly_hub.ai.EXPERIMENT_MODELS),'weeklyTradeOutputLimit':weekly_hub.MODELS['trade'][1],'catalog':data.catalog_status()});return
             if url.path=='/api/ai/status':self.json(200,openai_ai.status());return
             if url.path=='/api/experiment/budget':
                 user=accounts.require_user(self.headers)
@@ -187,6 +208,8 @@ class Handler(BaseHTTPRequestHandler):
             p=(STATIC/name).resolve()
             if not p.is_relative_to(STATIC) or not p.is_file():self.json(404,{'error':'페이지를 찾을 수 없습니다.'});return
             self.send_bytes(200,p.read_bytes(),mimetypes.guess_type(str(p))[0] or 'application/octet-stream')
+        except connections.AIError as e:
+            self.json(400,{'error':str(e)})
         except accounts.AccountError as e:
             self.json(e.status,{'error':str(e)})
         except InputError as e:
@@ -209,6 +232,43 @@ class Handler(BaseHTTPRequestHandler):
                 host=self.headers.get('Host','')
                 if not re.fullmatch(r'(localhost|127\.0\.0\.1)(:[0-9]{1,5})?',host) or origin!='http://'+host:
                     raise accounts.AccountError('같은 로컬 사이트에서 보낸 요청만 허용합니다.',403)
+            if self.path.startswith('/api/account/ai/'):
+                user=accounts.require_user(self.headers,write=True)
+                owner=user['id']
+                action=self.path.split('/')[-1]
+                if action=='begin':
+                    result=connections.begin(user,origin)
+                elif action=='finish':
+                    result=connections.finish(user,raw.get('ticket'))
+                elif action=='disconnect':
+                    result=connections.disconnect(owner)
+                elif action=='save':
+                    result=connections.save_mode(owner,raw.get('mode'))
+                elif action=='test':
+                    connections.select(owner,raw.get('mode'))
+                    result=openai_ai.check_models()
+                else:
+                    raise InputError('알 수 없는 연결 요청입니다.')
+                self.json(200,result)
+                return
+            if self.path in ('/api/recommend','/api/experiment/start','/api/experiment/check-models',
+                             '/api/experiment/estimate','/api/hub/weekly','/api/hub/interpret',
+                             '/api/hub/prepare-ai','/api/hub/estimate','/api/hub/check','/api/ai/check'):
+                user=accounts.session(self.headers)
+                if user:
+                    accounts.require_user(self.headers,write=True)
+                owner=user and user['id']
+                mode=self.headers.get('X-AI-Mode')
+                connections.select(owner,mode)
+                if self.path in ('/api/recommend','/api/experiment/start','/api/hub/weekly',
+                                 '/api/hub/interpret','/api/hub/prepare-ai'):
+                    offline=(self.path=='/api/recommend' and raw.get('kind')=='portfolio'
+                             and raw.get('runAI') is False and not raw.get('retryId'))
+                    offline=offline or (self.path=='/api/hub/weekly' and raw.get('preview') is True and not raw.get('resumeId'))
+                    if not offline and connections.plus() and self.headers.get('X-Plan-Consent')!='yes':
+                        raise InputError('ChatGPT 구독 사용에 동의한 후 실행하세요.')
+                    if not offline and owner and not connections.plus() and connections.info(owner)['mode']=='plus' and self.headers.get('X-API-Consent')!='yes':
+                        raise InputError('유료 API 전환을 확인하세요.')
             if self.path=='/api/auth/login':
                 result,cookies=accounts.login(self.headers,raw);self.response_cookies=cookies;self.json(200,result);return
             if self.path=='/api/auth/logout':
@@ -296,6 +356,8 @@ class Handler(BaseHTTPRequestHandler):
                                           '조기 폐장·거래정지와 8일 이하의 내부 누락을 거래소 달력으로 완전히 검증하지 못합니다.']}
             output['review']=backtest_review.review(output)
             self.json(200,output)
+        except connections.AIError as e:
+            self.json(400,{'error':str(e)})
         except accounts.AccountError as e:
             self.json(e.status,{'error':str(e)})
         except (InputError,ValueError,KeyError,TypeError) as e:

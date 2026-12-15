@@ -605,7 +605,7 @@ def compute_ai_comparison(data_obj, enriched_rows):
         return None
     symbols = cfg.get('symbols') or []
     calendar_days = data_obj.get('calendar') or []
-    models = cfg.get('tradeModels') or (['gpt-5.4-mini'] if 'agent' in (cfg.get('choices') or []) else [])
+    models = cfg.get('aiVariants') or cfg.get('tradeModels') or (['gpt-5.4-mini'] if 'agent' in (cfg.get('choices') or []) else [])
     if not models or 'agent' not in (cfg.get('choices') or []) or cfg.get('preview'):
         return None
 
@@ -614,7 +614,7 @@ def compute_ai_comparison(data_obj, enriched_rows):
             return data_obj.get('decisions') or {}
         return (data_obj.get('otherDecisions') or {}).get(model) or {}
 
-    row_by_model = {r.get('model'): r for r in enriched_rows if r.get('category') == 'agent' and r.get('model')}
+    row_by_model = {r.get('variant') or r.get('model'): r for r in enriched_rows if r.get('category') == 'agent' and r.get('model')}
 
     # 1) Model behavior summary table
     model_behaviors = []
@@ -936,12 +936,12 @@ def enrich_hub_result(data_obj, owner_id=None):
     risk_free = (_finite(cfg.get('riskFree')) or 0.0) / 100.0
     start_str = cfg.get('start') or ''
     end_str = cfg.get('end') or ''
-    models = cfg.get('tradeModels') or (['gpt-5.4-mini'] if cfg.get('weekly') else [])
+    models = cfg.get('aiVariants') or cfg.get('tradeModels') or (['gpt-5.4-mini'] if cfg.get('weekly') else [])
 
     def decisions_for_row(row):
         if row.get('category') != 'agent':
             return None
-        m = row.get('model') or (models[0] if models else None)
+        m = row.get('variant') or row.get('model') or (models[0] if models else None)
         if not m:
             return None
         if models and m == models[0]:

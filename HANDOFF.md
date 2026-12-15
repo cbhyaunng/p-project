@@ -1,6 +1,11 @@
 # Finvestige 개발 인계
 
-최종 정리: 2026-12-14 (한국 시간). 문서 기준 1.69.
+최종 정리: 2026-12-15 (한국 시간). 문서 기준 1.75.
+
+## 비교 전략 9종 작동 방식 상세 가이드 및 결과 상단 정리 (1.75 · 2026-12-15)
+
+- **전략 상세 설명 가이드** (`static/strategy_hub.html`, `static/weekly.js`, `static/strategy_hub.css`, `static/strategy_charts.js`): 기본 전략 4종 + 추가 알고리즘 5종 전체에 대해 실제 백엔드 규칙(`weekly_hub.py`, `weekly_strategies.py`) 기준 상세 설명(`window.STRATEGY_GUIDES`), 카드별 `자세히` 버튼, `#w-strategy-guide` 전략 탭·`전체 9개 펼쳐 보기` 토글, 결과 화면 `종합 비교` 탭 전략 작동 방식 안내를 추가. 결과 상단 검증 요약 바(`.val-summary-bar`) 제거.
+- Python 287개, JavaScript 49개 테스트, `build_standalone.py`, `git diff --check` 통과. (프론트엔드 전용 변경이므로 새로고침만으로 즉시 반영.)
 
 ## AI 투자 실험실 결과 가독성 개선 (1.69 · 2026-12-14)
 

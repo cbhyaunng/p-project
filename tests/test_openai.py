@@ -93,10 +93,11 @@ class OpenAIClient(unittest.TestCase):
     def test_tls_context_loads_bundle_and_preserves_verification(self):
         import certifi
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        self.assertEqual(context.cert_store_stats()['x509_ca'], 0)
+        # Some runtimes preload a local CA even on a fresh client context.
+        initial = context.cert_store_stats()['x509_ca']
         with patch.object(ai.ssl, 'create_default_context', return_value=context):
             self.assertIs(ai.tls_context(), context)
-        self.assertGreater(context.cert_store_stats()['x509_ca'], 0)
+        self.assertGreater(context.cert_store_stats()['x509_ca'], initial)
         self.assertTrue(context.check_hostname)
         self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
 

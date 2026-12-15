@@ -161,3 +161,59 @@ test('saved experiment view strips hash citation tags, maps tickers to company n
  assert.match(detHtml,/삼성전자 30%/);
  assert.match(detHtml,/exp-side-badge buy/);
 });
+
+test('failed saved experiment retries only with confirmation and the matching checkpoint',async()=>{
+ const nodes={},requests=[];
+ const node=()=>({addEventListener(){},scrollIntoView(){},style:{},setAttribute(){},
+  querySelectorAll:()=>[],querySelector:node,append(){},prepend(){},selectedOptions:[{textContent:''}]});
+ const document={querySelector:key=>nodes[key]??(nodes[key]=node()),querySelectorAll:()=>[]};
+ const saved={id:'exp-retry',kind:'experiment',status:'paused',compareMode:'data',
+  config:{symbols:['AAPL'],start:'2025-01-01',end:'2025-12-31',capital:10000000,repeats:1,dates:Array(12).fill('day')},
+  summary:[],baselines:[],data:[],cells:[{id:'all-cell',status:'failed',data:'all',length:'medium',model:'gpt-5.4-mini',repeat:1,
+  decisions:[{date:'2025-01-01',status:'completed'},{date:'2025-02-01',status:'failed',error:'invalid'}]}]};
+ const api={user:()=>({id:'u'}),ready:Promise.resolve(),header(){},async refresh(){},async request(url,body){
+  if(url==='/api/health')return {experimentRetry:true};
+  if(body){requests.push(body);throw Error('stop');}
+  return saved;
+ }};
+ const window={FolioAccount:api,confirm:()=>false};
+ await vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../static/experiment.js'),'utf8'),{
+  window,document,ExperimentResults:{eligible:()=>true,mount(){}},location:{search:'?saved=exp-retry'},
+  URLSearchParams,sessionStorage:{getItem(){}},history:{replaceState(){}}
+ });
+ const button=nodes['#retry-failed'];
+ assert.equal(button.hidden,false);
+ assert.match(button.textContent,/2025-02-01/);
+ await button.onclick();
+ assert.equal(requests.length,0);
+ window.confirm=msg=>{assert.match(msg,/11회/);return true;};
+ await button.onclick();
+ assert.equal(requests.length,1);
+ assert.equal(requests[0].resumeId,saved.id);
+ assert.deepEqual({...requests[0].retryFailed},{cellId:'all-cell',date:'2025-02-01',attempt:0});
+});
+
+test('three export buttons create files for a saved result without another request',async()=>{
+ const nodes={},requests=[],downloads=[],blobs=[];
+ const node=()=>({addEventListener(){},scrollIntoView(){},style:{},setAttribute(){},
+  querySelectorAll:()=>[],querySelector:node,append(){},prepend(){},selectedOptions:[{textContent:''}]});
+ const document={querySelector:key=>nodes[key]??(nodes[key]=node()),querySelectorAll:()=>[],
+  createElement:()=>({click(){downloads.push(this.download);}})};
+ const saved={id:'exp-download',_owner:'private',kind:'experiment',status:'completed',compareMode:'data',
+  config:{symbols:['AAPL'],start:'2025-01-01',end:'2025-12-31',capital:10000000,repeats:1},
+  summary:[],baselines:[],data:[],cells:[]};
+ const api={user:()=>({id:'u'}),ready:Promise.resolve(),header(){},async refresh(){},async request(url){requests.push(url);return saved;}};
+ const context={window:{FolioAccount:api},document,ExperimentResults:{...require('../static/experiment-results.js'),mount(){}},
+  location:{search:'?saved=exp-download'},URLSearchParams,sessionStorage:{getItem(){}},history:{replaceState(){}},
+  URL:{createObjectURL(b){blobs.push(b);return 'blob:test';},revokeObjectURL(){}},Blob,setTimeout:fn=>fn()};
+ await vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../static/experiment.js'),'utf8'),context);
+ assert.equal(nodes['#experiment-exports'].hidden,false);
+ for(const name of ['trades','ledger','run'])nodes['#export-'+name].onclick();
+ assert.deepEqual(downloads,['finvestige-trades-exp-download.csv','finvestige-ledger-exp-download.csv','finvestige-exp-download.json']);
+ assert.match(await blobs[0].text(),/체결시각/);
+ assert.match(await blobs[1].text(),/총평가액/);
+ const json=JSON.parse(await blobs[2].text());
+ assert.equal(json.id,saved.id);
+ assert.ok(!('_owner' in json));
+ assert.equal(requests.length,1);
+});

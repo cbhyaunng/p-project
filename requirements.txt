@@ -6,3 +6,4 @@ google-auth[requests]>=2.38,<3
 
 tiktoken>=0.7,<1
 beautifulsoup4>=4.12,<5
+cryptography>=42

@@ -2,7 +2,7 @@
 (() => {
   const STRATEGY_PALETTE = [
     '#2952cc', '#0f8a6d', '#7c4dff', '#d97706', '#c9355c',
-    '#0284c7', '#5b7f1b', '#935116', '#475569', '#a21caf',
+    '#0284c7', '#5b7f1b', '#935116', '#475569', '#a21caf', '#007780',
   ];
   const ASSET_PALETTE = [
     '#2952cc', '#0f8a6d', '#d97706', '#7c4dff', '#0284c7',
@@ -315,7 +315,7 @@
     const cfg = data.config || {};
     const symbols = cfg.symbols || [];
     const totalRows = cfg.weekly
-      ? 1 + (cfg.choices || []).filter(c => c !== 'agent').length + ((cfg.choices || []).includes('agent') && !cfg.preview ? (cfg.tradeModels?.length || 1) : 0)
+      ? 1 + (cfg.choices || []).filter(c => c !== 'agent').length + ((cfg.choices || []).includes('agent') && !cfg.preview ? (cfg.aiVariants?.length || cfg.tradeModels?.length || 1) : 0)
       : rows.length;
     const failCount = rows.filter(r => r.status === 'failed').length;
     const insuffCount = rows.filter(r => r.status === 'insufficient').length;
@@ -330,9 +330,9 @@
     const cadenceLabel = cfg.weekly ? '주 1회 (매주 시작 요일 판단)' : (cfg.strategies?.ai?.enabled ? '평가 전 1년 후보 선정' : '규칙·직접 설정');
     const isPaused = cfg.weekly && (data.status === 'paused' || (data.status === 'running' && !(opts.isBusy && opts.isBusy())));
     const limitReached = data.notice === '실행 예산을 초과합니다.';
-    const weeklyModels = cfg.tradeModels || ['gpt-5.4-mini'];
+    const weeklyModels = cfg.aiVariants || cfg.tradeModels || ['gpt-5.4-mini'];
     const waitingModels = cfg.weekly && (cfg.choices || []).includes('agent') && !cfg.preview && rows.filter(r => r.category === 'agent').length < weeklyModels.length;
-    const activeModel = data.activeModel || weeklyModels[0];
+    const activeModel = data.activeVariant || data.activeModel || weeklyModels[0];
     const historyFor = m => m === weeklyModels[0] ? (data.decisions || {}) : ((data.otherDecisions || {})[m] || {});
     const completedPendingDecisions = Object.entries(historyFor(activeModel)).sort(([a], [b]) => a.localeCompare(b));
     const safeWeeklyMsg = msg => weeklyApi ? weeklyApi.weeklyMessage(msg) : String(msg || '');
@@ -369,33 +369,20 @@
     const verified = id => okRows.find(r=>r.id===id && !blockedIds.has(id) &&
       val?.strategyVerdicts?.[id]?.blockedFromRanking===false && isNum(r.metrics.twr));
     const mine=verified('user'), opponent=verified('agent');
-    const headToHead=cfg.weekly && weeklyModels.length===1 && mine && opponent
+    const extended=verified('agent:extended');
+    const headToHead=cfg.compareSources && opponent && extended
+      ? `<section class="hub-duel" aria-label="같은 모델의 정보별 누적수익률 비교">
+          <div>기본 AI<strong>${fmtPctHtml(opponent.metrics.twr,true)}</strong></div>
+          <div>확장 AI<strong>${fmtPctHtml(extended.metrics.twr,true)}</strong></div>
+          <div>확장 AI − 기본 AI<strong>${extended.metrics.twr>opponent.metrics.twr?'+':''}${((extended.metrics.twr-opponent.metrics.twr)*100).toFixed(2)}%p</strong></div>
+         </section>`
+      : cfg.weekly && weeklyModels.length===1 && mine && opponent
       ? `<section class="hub-duel" aria-label="내 전략과 AI의 누적수익률">
           <div>내 전략<strong>${fmtPctHtml(mine.metrics.twr,true)}</strong></div>
           <div>${esc(opponent.label)}<strong>${fmtPctHtml(opponent.metrics.twr,true)}</strong></div>
           <div>내 전략 − AI<strong>${mine.metrics.twr>opponent.metrics.twr?'+':''}${((mine.metrics.twr-opponent.metrics.twr)*100).toFixed(2)}%p</strong></div>
          </section>` : '';
     const valOverall = val?.overallStatus || 'unverifiable';
-    const dataCheck = val?.checks?.find(c => c.id === 'data_integrity');
-    const fairCheck = val?.checks?.find(c => c.id === 'fairness_comparison');
-    const valSummaryBarHtml = val ? `
-      <div class="val-summary-bar" aria-label="백테스트 검증 요약">
-        <button type="button" class="val-pill" data-jump-val="1">
-          <span class="val-pill-k">계산 검증</span>
-          ${valBadge(valOverall)}
-          <span class="val-pill-sub">필수 ${val.passedRequired}/${val.totalRequired} 통과${blockedIds.size ? ` · ${blockedIds.size}개 순위 제외` : ''}</span>
-        </button>
-        <button type="button" class="val-pill" data-jump-val="1">
-          <span class="val-pill-k">자료 상태</span>
-          ${valBadge(dataCheck?.status || 'unverifiable')}
-          <span class="val-pill-sub">${val.inputSource === 'snapshot' ? '원본 스냅샷 일치' : val.inputSource === 'cache_verified' ? '로컬 버전 일치' : val.inputSource === 'cache_mismatch' ? '캐시 불일치 보류' : '원본 미보관'}</span>
-        </button>
-        <button type="button" class="val-pill" data-jump-val="1">
-          <span class="val-pill-k">비교 조건</span>
-          ${valBadge(fairCheck?.status || 'not_applicable')}
-          <span class="val-pill-sub">${esc(data.fairness?.mixedCashflow ? '납입 조건 상이 · TWR 기준' : '동일 기간·자금·비용')}</span>
-        </button>
-      </div>` : '';
 
     section.hidden = false;
     section.innerHTML = `
@@ -404,7 +391,7 @@
         <div class="dash-header-top">
           <div>
             <h2>내 투자 전략 vs AI 결과</h2>
-            <p class="dash-subtitle">${weeklyModels.length>1?'이전 다중 모델 기록입니다. 이어서 비교하면 기존 모델을 모두 유지하고, 새 비교는 한 모델로 시작합니다.':'내 전략과 다른 전략의 수익률, 최대 낙폭, 실제 체결 시점을 비교하세요.'}</p>
+            <p class="dash-subtitle">${cfg.compareSources?esc(cfg.tradeModels[0])+' · 같은 모델과 초기 자금으로 시작한 두 AI의 성과입니다. 수익률 차이만으로 추가 자료의 효과를 단정할 수 없습니다.':weeklyModels.length>1?'이전 다중 모델 기록입니다. 이어서 비교하면 기존 모델을 모두 유지하고, 새 비교는 한 모델로 시작합니다.':'내 전략과 다른 전략의 수익률, 최대 낙폭, 실제 체결 시점을 비교하세요.'}</p>
           </div>
           <div class="dash-header-actions">
             <button type="button" class="button secondary" id="hub-edit">조건 수정</button>
@@ -421,11 +408,11 @@
           <div><dt>비교 전략 수</dt><dd class="num">완료 ${okRows.length} / ${totalRows}개${failCount ? ` · 실패 ${failCount}` : ''}${insuffCount ? ` · 부족 ${insuffCount}` : ''}</dd></div>
           <div><dt>판단 주기</dt><dd>${esc(cadenceLabel)}</dd></div>
         </dl>
-        ${valSummaryBarHtml}
       </div>
 
       ${pauseBannerHtml}
       ${waitingHtml}
+      ${cfg.sources?.length && data.research ? '<div class="hub-banner '+(data.research.warnings?.length?'warn':'')+'">선택 자료 · '+cfg.sources.map(k=>esc(sourceLabels[k])).join(' · ')+(data.research.warnings?.length?' · 일부 자료에 수집 제한이 있습니다.':'')+' 주별 제공 내역은 AI 판단 탭에서 확인하세요.</div>':''}
       ${valOverall === 'fail' ? `<div class="hub-banner err"><strong>계산 검증 실패 항목 발견</strong><br>필수 계산·회계 검증을 통과하지 못한 전략(${blockedIds.size}개)은 핵심 성과 요약과 항목별 순위에서 자동 제외되었습니다. <button type="button" class="text-link" data-jump-val="1">계산 검증 상세 보기</button></div>` : ''}
       ${valOverall === 'unverifiable' && blockedIds.size ? `<div class="hub-banner warn">원본 자료나 원장이 부족해 ${blockedIds.size}개 전략을 순위와 AI 종합 해설에서 제외했습니다. 저장된 내역은 아래에서 확인할 수 있습니다. <button type="button" class="text-link" data-jump-val="1">검증 상세 보기</button></div>` : ''}
       ${data.fairness?.mixedCashflow ? `<div class="hub-banner warn"><strong>비교 기준 안내</strong><br>${esc(data.fairness.note)}</div>` : ''}
@@ -588,6 +575,8 @@
         return sortDir === 'asc' ? va - vb : vb - va;
       });
 
+      const guideById = Object.fromEntries((window.STRATEGY_GUIDES || []).map(g => [g.id, g]));
+      const guideForRow = r => guideById[r.id] || (r.category === 'agent' ? guideById.agent : null);
       const tableWrap = $('#ov-table-wrap', root);
       tableWrap.innerHTML = `
         <div class="table-scroll dash-sticky-table">
@@ -606,8 +595,9 @@
               ${sorted.map(r => {
                 const blockedBadge = blockedIds.has(r.id) ? ' <span class="hub-badge fail">검증 미통과 · 순위 제외</span>' : '';
                 const statusBadge = r.status !== 'completed' ? ` <span class="hub-badge ${r.status === 'failed' ? 'fail' : 'insuff'}">${esc(STATUS_LABEL[r.status] || r.status)}</span>` : blockedBadge;
+                const g = guideForRow(r);
                 return `<tr>
-                  <th class="sticky-col">
+                  <th class="sticky-col" title="${esc(g ? g.summary : r.label)}">
                     <span class="strat-cell">
                       <i class="swatch" style="background:${colorMap[r.id]}"></i>
                       <span><strong>${esc(r.label)}</strong><small>${esc(CAT_LABEL[r.category] || r.category)}${r.cashflowMode && r.cashflowMode !== 'initial_only' ? ' · ' + esc(CASHFLOW_LABEL[r.cashflowMode]) : ''}</small></span>
@@ -620,6 +610,16 @@
             </tbody>
           </table>
         </div>
+        ${(() => {
+          const matched = [];
+          const seen = new Set();
+          for (const r of rows) {
+            const g = guideForRow(r);
+            if (g && !seen.has(g.id)) { seen.add(g.id); matched.push(g); }
+          }
+          if (!matched.length) return '';
+          return `<details class="dash-strat-fold"><summary>비교에 포함된 전략 작동 방식 보기 (${matched.length}개)</summary><div class="strat-guide-body all-grid">${matched.map(g => `<article class="strat-guide-card"><div class="strat-guide-card-head"><div class="strat-guide-title"><strong>${esc(g.name)}</strong><span class="hub-badge ${g.id === 'agent' ? 'agent' : 'rules'}">${esc(g.tag)}</span></div></div><p class="strat-guide-summary">${esc(g.summary)}</p><ul class="strat-guide-rules">${g.rules.map(x => `<li>${esc(x)}</li>`).join('')}</ul><dl class="strat-guide-meta"><div><dt>자금 배분 방식</dt><dd>${esc(g.allocation)}</dd></div><div><dt>유리한 장세 · 주의할 점</dt><dd>${esc(g.fit)}</dd></div></dl></article>`).join('')}</div></details>`;
+        })()}
       `;
       tableWrap.querySelectorAll('.sort-btn').forEach(btn => {
         btn.onclick = () => {
@@ -1873,6 +1873,51 @@
   /* =========================================================================
      TAB 6: AI 판단 비교 (모델별 행동 표 + 날짜별 의사결정 비교 + 판단 일치도)
      ========================================================================= */
+  const sourceLabels = {fundamentals:'재무제표',macro:'거시경제 지표',news:'경제뉴스'};
+  function sourceDecisions(data) {
+    return data.config?.compareSources ? data.otherDecisions?.[data.config.aiVariants[1]] || {} : data.decisions || {};
+  }
+  function sourceSummary(data) {
+    const keys = data.config?.sources || [];
+    if (!keys.length) return '';
+    const days = Object.keys(sourceDecisions(data));
+    const all = days.filter(d=>keys.every(k=>data.research?.weekly?.[d]?.[k])).length;
+    const counts = keys.map(k => {
+      const n = days.filter(d => data.research?.weekly?.[d]?.[k]).length;
+      return esc(sourceLabels[k])+' '+n+'/'+days.length+'회';
+    });
+    const warnings = data.research?.warnings || [];
+    return `<section class="panel"><h3>${data.config.compareSources?'확장 AI':'주간 AI'}에 전달한 자료</h3>
+      <p>선택 자료 모두 제공 ${all}/${days.length}회 · ${counts.join(' · ')}</p>
+      <p class="field-note">해당 유형의 자료를 한 건 이상 전달한 판단 횟수입니다. 일부 종목이나 지표가 빠질 수 있습니다.</p>
+      ${warnings.length ? '<details><summary>수집 제한 및 누락 '+warnings.length+'건</summary>'+warnings.map(w=>'<p>'+esc(w)+'</p>').join('')+'</details>' : ''}
+      </section>`;
+  }
+  function sourceDay(data, day) {
+    const keys = data.config?.sources || [];
+    if (!keys.length) return '';
+    const answer = sourceDecisions(data)[day]?.answer;
+    if (!answer) return '<p class="field-note">이 날짜에는 완료된 AI 판단이 없습니다.</p>';
+    const info = data.research?.weekly?.[day] || {};
+    const rows = keys.map(key => {
+      const entries = Object.entries(info[key] || {});
+      const heading = esc(sourceLabels[key])+(answer.refs?.includes(key)?' · AI 인용':'');
+      if (!entries.length) return '<p>'+heading+' · 자료 없음</p>';
+      const missing = key==='macro'?[]:(data.config.symbols||[]).filter(s=>!info[key][s]);
+      if(key==='news' && !info.news.MARKET)missing.push('시장 전체');
+      const body = entries.map(([name,x])=>{
+        if(key==='macro')return `<p><strong>${esc(name)}</strong> ${esc(x.value)} · ${esc(x.observation)} · ${esc(x.source)}</p>`;
+        const label = name==='MARKET'?'시장 전체':name;
+        if(key==='news')return x.map(a=>`<p><strong>${esc(label)}</strong> ${esc(a.title)} <small>${esc(a.publishedAt.slice(0,10))} · ${esc(a.source)}</small></p>`).join('');
+        const f=x.facts;
+        const items = f.periods ? Object.entries(f.periods).map(([period,vals])=>period+' · '+Object.entries(vals).map(([k,v])=>k+' '+v).join(' / ')) : (f.accounts||[]).map(row=>row.join(' '));
+        return `<p><strong>${esc(label)}</strong> · ${esc(x.publishedAt.slice(0,10))} · ${esc(x.source)} ${esc(f.form||f.report)} ${esc(f.unit)}</p><p>${items.map(esc).join('<br>')}</p>`;
+      }).join('');
+      return `<details><summary>${heading} · ${entries.length}개 항목</summary>${body}</details>`+(missing.length?'<p class="field-note">'+esc(sourceLabels[key])+' 미수집 · '+esc(missing.join(', '))+'</p>':'');
+    });
+    return `<section class="hub-card weekly-sources"><h4>${data.config.compareSources?'확장 AI에만':'이 판단에'} 제공한 추가 자료</h4>`+rows.join('')+'</section>';
+  }
+
   function renderAiTab(root, { data, rows, okRows, colorMap, aiComp, symbols, nameMap }) {
     const calendarDays = data.calendar || [];
     if (!aiComp && !calendarDays.length) {
@@ -1926,9 +1971,10 @@
     const sellDays = calendarDays.filter(d => dayMeta[d].sellCount > 0);
 
     root.innerHTML = `
+      ${sourceSummary(data)}
       ${behaviors.length ? `
       <section class="panel">
-        <h3>${models.length>1?'AI 모델별 투자 행동 비교':'AI가 매매한 횟수와 현금 비중'}</h3>
+        <h3>${models.length>1?'AI 계좌별 투자 행동 비교':'AI가 매매한 횟수와 현금 비중'}</h3>
         <p class="field-note">목표 비중을 바꾼 주와 실제 매매가 체결된 건수를 구분해 보세요.</p>
         <div class="table-scroll">
           <table class="four-table dash-table">
@@ -1960,12 +2006,12 @@
 
       ${agreements.length ? `
       <section class="panel">
-        <h3>모델 간 판단 일치도</h3>
-        <p class="field-note">두 모델 모두 판단을 생성한 유효 주차만 비교하며, HOLD(기존 보유 유지)와 실제 매도 의도를 기존 보유 비중과 목표 비중의 차이(±0.5%p 기준)로 구분해 계산합니다.</p>
+        <h3>AI 계좌 간 판단 일치도</h3>
+        <p class="field-note">두 계좌 모두 판단을 생성한 유효 주차만 비교하며, HOLD(기존 보유 유지)와 실제 매도 의도를 기존 보유 비중과 목표 비중의 차이(±0.5%p 기준)로 구분해 계산합니다.</p>
         <div class="table-scroll">
           <table class="four-table dash-table">
             <thead>
-              <tr><th>비교 모델 쌍</th><th>유효 비교 주차</th><th>행동 일치율 (HOLD/TARGET)</th><th>동일 종목 매수 일치율</th><th>동일 종목 매도 일치율</th><th>평균 목표 비중 차이</th></tr>
+              <tr><th>비교 계좌</th><th>유효 비교 주차</th><th>행동 일치율 (HOLD/TARGET)</th><th>동일 종목 매수 일치율</th><th>동일 종목 매도 일치율</th><th>평균 목표 비중 차이</th></tr>
             </thead>
             <tbody>
               ${agreements.map(a => `<tr>
@@ -2096,7 +2142,7 @@
           </div>` : '<p class="field-note">당시 시장 지표 기록 없음</p>';
 
         const aiCardsHtml = wk && models.length ? `
-          <h4>${models.length>1?'AI 모델별 판단 비교':'AI 매매 판단'} (${esc(d)})</h4>
+          <h4>${models.length>1?'AI 계좌별 판단 비교':'AI 매매 판단'} (${esc(d)})</h4>
           <div class="ai-compare-grid">
             ${models.map(m => {
               const e = wk.models[m];
@@ -2144,7 +2190,7 @@
             }).join('')}
           </div>` : '';
 
-        logEl.innerHTML = mktHtml + aiCardsHtml + otherHtml;
+        logEl.innerHTML = mktHtml + sourceDay(data,d) + aiCardsHtml + otherHtml;
       };
       daySel.onchange = renderDay;
       if (prevBtn) prevBtn.onclick = () => {

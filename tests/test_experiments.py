@@ -51,6 +51,12 @@ class ExperimentTests(unittest.TestCase):
         for p in reversed(self.patches):p.stop()
         self.temp.cleanup()
 
+    def test_default_experiment_runs_only_mini(self):
+        result = lab.run(config(),owner_id='alice')
+        self.assertEqual(result['models'], ['gpt-5.4-mini'])
+        self.assertEqual([c.args[0] for c in self.mocks[-1].call_args_list], ['gpt-5.4-mini']*3)
+        self.assertEqual(lab.daily_usage('alice')['groups']['efficient']['calls'],3)
+
     def test_auto_collection_shared_by_models_and_resume(self):
         rows=documents()+[dict(documents()[0],text='FUTURE',publishedAt='2021-02-10T00:00:00Z')]
         collected=dict(documents=rows,coverage=[],warnings=[],requestedFrom='2020-07-05',requestedTo='2021-03-31')
@@ -126,12 +132,13 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(long,lab.evidence(snap,cfg,'2021-01-01','all',12000))
         self.assertNotEqual(original,snap)
 
-    def test_budget_counts_exact_provider_payload_and_schema_is_fixed(self):
+    def test_budget_counts_exact_provider_payload_and_schema_limits_citations(self):
         cfg=lab.validate(config(documents=documents()));snap=dict(series={s:market(s) for s in ['A','B']},fx=[])
         packed=lab.evidence(snap,cfg,cfg['start'],'all',2000)
         serialized=json.dumps(packed['payload'],ensure_ascii=False,allow_nan=False)
         self.assertEqual(packed['tokens'],len(lab.encoding().encode(serialized,disallowed_special=())))
-        self.assertEqual(lab.decision_schema(['A','B'],['one']),lab.decision_schema(['A','B'],['one','two']))
+        schema=lab.decision_schema(['A','B'],['one','two','one'])
+        self.assertEqual(schema['properties']['evidenceIds']['items']['enum'],['one','two'])
 
     def test_data_kind_exclusion(self):
         cfg=lab.validate(config(documents=documents()));snap=dict(series={s:market(s) for s in ['A','B']},fx=[])
@@ -172,6 +179,37 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(self.mocks[-1].call_count,4)
         self.assertEqual(resumed['cells'][0]['status'],'failed');self.assertEqual(resumed['cells'][1]['status'],'completed')
         self.assertIsNone(resumed['costUSD']);self.assertGreater(resumed['knownCostUSD'],0)
+
+    def test_explicit_retry_preserves_decisions_and_failed_usage(self):
+        cells=[dict(data='price',length=n) for n in ('short','medium')]
+        def fail_second_month(*args,**kwargs):
+            answer=response(*args,**kwargs)
+            if self.mocks[-1].call_count==5:
+                answer['allocation']['__CASH__']=2
+            return answer
+        self.mocks[-1].side_effect=fail_second_month
+        original=lab.run(config(cells=cells),owner_id='alice')
+        cell=original['cells'][1]
+        self.assertIn('102%',cell['message'])
+        retry=dict(resumeId=original['id'],retryFailed=dict(cellId=cell['id'],date='2021-02-01',attempt=0))
+        with self.assertRaises(InputError):lab.run(retry,owner_id='bob')
+        bad=copy.deepcopy(retry)
+        bad['retryFailed']['date']='2021-01-01'
+        with self.assertRaises(InputError):lab.run(bad,owner_id='alice')
+        with patch.object(lab,'evidence',return_value={'status':'ready','hash':'changed'}):
+            with self.assertRaises(InputError):lab.run(retry,owner_id='alice')
+        self.assertEqual(self.mocks[-1].call_count,5)
+        result=lab.run(retry,owner_id='alice')
+        self.assertEqual(result['status'],'completed')
+        self.assertEqual(result['cells'][0],original['cells'][0])
+        updated=result['cells'][1]
+        self.assertEqual(updated['decisions'][0],cell['decisions'][0])
+        self.assertEqual(updated['failedAttempts'],[cell['decisions'][1]])
+        self.assertEqual(result['callAttempts'],7)
+        self.assertEqual(result['usage']['inputTokens'],7000)
+        self.assertAlmostEqual(updated['costUSD'],.0046)
+        with self.assertRaises(InputError):lab.run(retry,owner_id='alice')
+        self.assertEqual(self.mocks[-1].call_count,7)
 
     def test_unknown_inflight_call_is_not_reissued(self):
         result=lab.run(config(),owner_id='alice');cell=result['cells'][0]

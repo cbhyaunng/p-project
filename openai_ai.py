@@ -32,8 +32,12 @@ GENERATION_SETTINGS = {'reasoningEffort': 'low', 'maxOutputTokens': 2048, 'timeo
 _run = threading.local()
 
 
-class AIError(Exception):
-    pass
+import ai_connection as connection
+from ai_connection import AIError
+
+
+def credential():
+    return connection.token() if connection.plus() else api_key()
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -42,6 +46,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def api_key():
+    if connection.plus():
+        raise AIError('이 외부 도구는 ChatGPT 구독 연결을 지원하지 않습니다.')
     # Only read one value; never source .env as shell code or expand substitutions.
     value = os.environ.get('OPENAI_API_KEY', '').strip()
     if not value:
@@ -67,7 +73,7 @@ def model_info(name=MODEL, *, allow_experiment=False):
     allowed = EXPERIMENT_MODELS if allow_experiment else {MODEL: EXPERIMENT_MODELS[MODEL]}
     if name not in allowed:
         raise AIError('허용된 실험 모델만 사용할 수 있습니다.' if allow_experiment else '이 버전은 gpt-5.4 모델만 사용합니다.')
-    api_key()
+    credential()
     return {'name': name, 'provider': 'OpenAI', **{k: v for k, v in allowed[name].items() if k != 'name'}}
 
 
@@ -76,7 +82,7 @@ def check_models(models=None):
     targets = list(dict.fromkeys(models or list(EXPERIMENT_MODELS)))
     if not targets or any(m not in EXPERIMENT_MODELS for m in targets):
         raise AIError('확인할 수 없는 실험 모델이 포함되어 있습니다.')
-    api_key()
+    credential()
     results = []
     for m in targets:
         try:
@@ -100,6 +106,10 @@ def check_models(models=None):
 
 def status():
     try:
+        if connection.plus():
+            linked = connection.info(connection.current.get()[0])['linked']
+            return dict(configured=linked, connected=False, models=[{'name': MODEL}],
+                        message='ChatGPT 구독 연결 설정됨' if linked else '마이페이지에서 ChatGPT를 연결하세요.')
         model_info()
         return dict(configured=True, connected=False, models=[{'name': MODEL}],
                     message='API 키 설정됨 · 연결은 아직 확인하지 않았습니다. API 연결 확인을 눌러 주세요.')
@@ -113,7 +123,7 @@ def check_connection():
     if response.get('id') != MODEL:
         raise AIError('요청한 모델의 접근 권한을 확인하지 못했습니다.')
     return dict(configured=True, connected=True, models=[{'name': MODEL}],
-                message='GPT-5.4 연결·모델 접근 확인 완료. 실제 생성은 분석 실행 시 진행하며 요금이 발생합니다.')
+                message='ChatGPT 구독 · GPT-5.4 접근 확인 완료' if connection.plus() else 'GPT-5.4 연결·모델 접근 확인 완료. 실제 생성은 분석 실행 시 진행하며 요금이 발생합니다.')
 
 
 def begin_run():
@@ -135,7 +145,7 @@ def record_usage(response):
         return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
     if not hasattr(_run, 'calls'):
         begin_run()
-    _run.calls.append({'inputTokens': count(u.get('input_tokens')),
+    _run.calls.append({'connection': connection.current.get()[1], 'inputTokens': count(u.get('input_tokens')),
                        'outputTokens': count(u.get('output_tokens')),
                        'reasoningTokens': count((u.get('output_tokens_details') or {}).get('reasoning_tokens')),
                        'cachedInputTokens': count((u.get('input_tokens_details') or {}).get('cached_tokens')),
@@ -167,19 +177,29 @@ def call(path, payload=None, timeout=90):
     allowed_paths = {'/responses'} | {'/models/' + m for m in EXPERIMENT_MODELS}
     if path not in allowed_paths:
         raise AIError('허용되지 않은 OpenAI API 경로입니다.')
-    request = urllib.request.Request(BASE + path,
+    plan = connection.plus()
+    lookup = plan and path.startswith('/models/')
+    if plan and payload is not None:
+        payload = dict(payload, store=False, stream=True)
+        payload.pop('max_output_tokens', None)
+    request = urllib.request.Request(BASE + ('/models' if lookup else path),
         data=json.dumps(payload, ensure_ascii=False, allow_nan=False).encode() if payload is not None else None,
-        headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + api_key()})
+        headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + credential()})
     try:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect(),
                                             urllib.request.HTTPSHandler(context=tls_context()))
         with opener.open(request, timeout=timeout) as response:
+            if plan and not lookup:
+                return connection.completed(response)
             raw = response.read(2_000_001)
             if len(raw) > 2_000_000:
                 raise AIError('OpenAI 응답 크기 제한을 초과했습니다.')
             result = json.loads(raw)
         if not isinstance(result, dict):
             raise AIError('OpenAI 응답 형식이 올바르지 않습니다.')
+        if lookup:
+            return next(({'id': m['slug']} for m in result.get('models', [])
+                         if m.get('visibility') == 'list' and m.get('slug') == path.split('/')[-1]), {})
         return result
     except HTTPError as e:
         # Do not expose upstream bodies, headers, or keys in logs/UI.
@@ -188,6 +208,12 @@ def call(path, payload=None, timeout=90):
                     404: 'gpt-5.4 모델을 사용할 수 없습니다. 계정의 모델 접근 권한을 확인해 주세요.',
                     429: 'API 사용 한도 또는 잔액·호출 제한에 도달했습니다. OpenAI 결제와 사용량을 확인해 주세요.',
                     400: 'OpenAI가 요청을 거절했습니다. 모델·구조화 출력 설정을 확인해 주세요.'}
+        if plan:
+            messages = {401:'마이페이지에서 ChatGPT를 다시 연결하세요.',
+                        403:'ChatGPT 구독 또는 모델 사용 권한을 확인하세요.',
+                        404:'ChatGPT에서 이 모델을 사용할 수 없습니다.',
+                        400:'ChatGPT가 이 모델 또는 출력 형식을 지원하지 않습니다.',
+                        429:'ChatGPT 사용 한도 또는 호출 제한에 도달했습니다. 사용량을 관리하거나 직접 API를 선택하세요.'}
         e.close()
         raise AIError(messages.get(e.code, 'OpenAI 서버 오류로 요청을 완료하지 못했습니다. 잠시 후 다시 실행해 주세요.')) from None
     except (URLError, OSError) as e:

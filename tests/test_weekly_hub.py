@@ -140,6 +140,25 @@ class Weekly(unittest.TestCase):
             self.assertIn('추가 자료',result['notice'])
             self.assertFalse(self.calls)
 
+    def test_inclusive_90_day_quarter(self):
+        cfg=dict(self.cfg,start='2025-01-01',end='2025-03-31')
+        start,end,*_=w.validate(cfg)
+        self.assertEqual((end-start).days+1,90)
+        with self.assertRaises(w.InputError):
+            w.validate(dict(cfg,end='2025-03-30'))
+
+    def test_nano_output_rate_and_reservation(self):
+        run=dict(activeModel='gpt-5.4-nano',usage=[],budget=1)
+        def reply(*args,**kwargs):
+            w.ai.record_usage(dict(usage=dict(input_tokens=1000,output_tokens=300,
+                input_tokens_details=dict(cached_tokens=200))))
+            return {}
+        self.chat.side_effect=reply
+        reserved=[]
+        w.ask(run,'a','trade',{}, {}, 'task',lambda:reserved.append(run['usage'][-1]['usd']))
+        self.assertAlmostEqual(reserved[0],(1400*.2+4096*1.25)*1.15/1e6)
+        self.assertAlmostEqual(run['usage'][0]['usd'],(800*.2+200*.02+300*1.25)/1e6)
+
     def test_weekly(self):
         result=w.run(self.cfg,owner_id='a')
         self.assertEqual(result['status'],'completed',result.get('notice'))

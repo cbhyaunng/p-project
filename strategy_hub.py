@@ -65,8 +65,9 @@ def common(raw):
         end = date.fromisoformat(raw['end'])
     except (KeyError, TypeError, ValueError):
         raise InputError('평가 시작일과 종료일을 확인해 주세요.')
-    if not 90 <= (end - start).days <= 1096 or end >= datetime.now(timezone.utc).date():
-        raise InputError('완료된 과거 날짜로 90일~3년 구간을 선택하세요.')
+    span = (end - start).days
+    if span + 1 < 90 or span > 1096 or end >= datetime.now(timezone.utc).date():
+        raise InputError('시작일과 종료일을 포함해 90일 이상, 최대 3년의 완료된 과거 구간을 선택하세요.')
     capital = number(raw.get('capital'), '초기 투자금', 10000, 1e10)
     monthly = number(raw.get('monthly', 0), '월 추가 납입액', 0, 1e8)
     fees = dict(

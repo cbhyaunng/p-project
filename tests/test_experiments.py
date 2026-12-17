@@ -116,6 +116,21 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(lab.decision_dates(date(2024,1,31),date(2024,3,31),'monthly'),[date(2024,1,31),date(2024,2,29),date(2024,3,31)])
         self.assertEqual(len(lab.decision_dates(date(2024,1,1),date(2024,1,29),'weekly')),5)
 
+    def test_round_robin_by_kind_and_exhaustion(self):
+        cfg = lab.validate(config(documents=documents()))
+        snap = dict(series={s: market(s) for s in cfg['symbols']}, fx=[])
+        def sequence(kind):
+            rows = lab.evidence(snap, cfg, cfg['start'], 'all', 12000)['payload']['evidence']
+            return [r['symbol'] for r in rows if r['type'] == kind][2:]
+        for kind in ['price', 'news', 'fundamentals']:
+            self.assertEqual(sequence(kind)[:4], ['A','B','A','B'])
+        for doc in cfg['documents']:
+            if doc['symbol'] == 'A':
+                doc['text'] = doc['text'][:600]
+        self.assertEqual(sequence('news')[:4], ['A','B','B','B'])
+        cfg['evidenceOrder'] = 'legacy'
+        self.assertEqual(sequence('price')[:4], ['A'] * 4)
+
     def test_budget_nested_prefix_and_no_future_data(self):
         cfg=lab.validate(config(documents=documents()))
         cfg['documents']+=lab.validate_documents([{**documents()[0],'publishedAt':'2021-01-01T00:00:01Z','text':'FUTURE_NEWS'}],['A','B'])

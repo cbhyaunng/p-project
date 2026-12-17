@@ -126,8 +126,13 @@ def ask(run,owner,stage,payload,schema,task,save=lambda:None):
     info=ai.EXPERIMENT_MODELS[model]
     inputs=lab.token_count([payload,schema,task])+200
     reserve=math.ceil((inputs+limit)*1.15)
-    rate={'gpt-5.4':2.5,'gpt-5.4-mini':0.75,'gpt-5.4-nano':0.20}[model]
-    amount=(inputs+6*limit)*rate*1.15/1e6
+    # USD per million tokens, in input / cached input / output order.
+    rate,cached_rate,output_rate={
+        'gpt-5.4':(2.50,0.25,15.00),
+        'gpt-5.4-mini':(0.75,0.075,4.50),
+        'gpt-5.4-nano':(0.20,0.02,1.25),
+    }[model]
+    amount=(inputs*rate+limit*output_rate)*1.15/1e6
     check(spent(run)+amount<=run['budget'],'실행 예산을 초과합니다.')
     day=lab.utc_day()
     with LOCK:
@@ -148,7 +153,7 @@ def ask(run,owner,stage,payload,schema,task,save=lambda:None):
         if u['records'] and u['records'][0]['usageAvailable']:
             n,o=u['inputTokens'],u['outputTokens']
             cached=min(n,u['cachedInputTokens'])
-            rec.update(input=n,output=o,reasoning=u['reasoningTokens'],cached=cached,usd=(n-.9*cached+6*o)*rate/1e6,pending=False)
+            rec.update(input=n,output=o,reasoning=u['reasoningTokens'],cached=cached,usd=((n-cached)*rate+cached*cached_rate+o*output_rate)/1e6,pending=False)
             with data.LOCK,data.connection() as con:
                 con.execute('UPDATE experiment_daily_usage SET tokens=tokens+? WHERE day_utc=? AND owner=? AND model_group=?',
                             (n+o-reserve,day,owner,info['group']))
@@ -449,7 +454,7 @@ def run(raw,progress=lambda *args:None,owner_id=None):
     basket = strategies.portfolio_history(series,fx) if 'vol_target' in cfg['choices'] else []
     result['market']=market
     result['calendar']=list(map(str,dates))
-    result['pricingVersion']='2026-12-12'
+    result['pricingVersion']='2026-12-16'
     models=trade_models(cfg,saved=bool(raw.get('resumeId'))) if 'agent' in cfg['choices'] and not cfg['preview'] else []
     paired=bool(cfg.get('compareSources') and models)
     variants=PAIR if paired else models

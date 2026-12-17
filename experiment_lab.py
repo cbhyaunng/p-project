@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 import os
+from itertools import zip_longest
 import statistics
 import threading
 import time
@@ -302,6 +303,14 @@ def evidence(snapshot, cfg, day, mode, budget):
     payload = dict(asOf=day + 'T00:00:00+00:00', symbols=cfg['symbols'], evidence=core)
     if token_count(payload) > budget:
         return dict(status='insufficient', message='필수 자료가 입력 예산을 초과합니다. 더 긴 입력을 선택하세요.', date=day)
+    # Keep the original packing order when continuing a saved experiment.
+    if cfg.get('evidenceOrder', 'roundRobin') == 'roundRobin':
+        for kind, items in extra.items():
+            groups = {symbol: [] for symbol in cfg['symbols']}
+            for item in items:
+                groups[item['symbol']].append(item)
+            extra[kind] = [item for batch in zip_longest(*groups.values())
+                           for item in batch if item is not None]
     # A stable prefix across length conditions and identical across models.
     categories = ['price'] + sorted(kinds)
     for i in range(max((len(extra[k]) for k in categories), default=0)):
@@ -611,6 +620,7 @@ def run(raw, progress=lambda *args: None, owner_id=None):
                 or result.get('promptVersion') != PROMPT_VERSION or result.get('engineVersion') != engine.ENGINE_VERSION):
             raise InputError('실험 버전이 달라 이어서 실행할 수 없습니다. 새 실험을 만드세요.')
         cfg = result['config']; snapshot = snapshot_load(result['id'], owner_id)
+        cfg.setdefault('evidenceOrder', 'legacy')
         if ((result.get('dataHash') and result['dataHash'] != digest(snapshot)) or
                 (result.get('inputHash') and result['inputHash'] != series_fingerprint(snapshot['series'], snapshot.get('fx')))):
             raise InputError('저장된 시세 또는 환율이 변경되어 재개할 수 없습니다. 새 실험을 시작하세요.')
@@ -625,6 +635,7 @@ def run(raw, progress=lambda *args: None, owner_id=None):
                     cell['status'] = 'pending'
     else:
         cfg = validated
+        cfg['evidenceOrder'] = 'roundRobin'
         progress('data', '공통 가격·환율과 실험 자료를 준비합니다.')
         start = date.fromisoformat(cfg['start']); end = date.fromisoformat(cfg['end']); warm = start - timedelta(days=420)
         series = {}; checks = []; fx = []
